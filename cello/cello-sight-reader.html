@@ -705,7 +705,10 @@ async function toggleMic() {
     resetHold();
     requestAnimationFrame(micLoop);
   } catch (e) {
-    setVerdict('Could not open the microphone: ' + (e.message || e.name) + '. Allow microphone access in your browser (some browsers need the page served over https or localhost).', 'bad');
+    const framed = window.self !== window.top;
+    setVerdict(framed
+      ? 'The microphone is blocked when this page is shown inside another site (such as the claude.ai viewer). Save the HTML file and open it directly in Chrome, Edge or Firefox to use listening.'
+      : 'Could not open the microphone: ' + (e.message || e.name) + '. Allow microphone access in your browser (some browsers need the page served over https or localhost).', 'bad');
   }
 }
 function stopMic() {
