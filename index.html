@@ -52,7 +52,29 @@
   .transport .spacer { flex: 1; }
   .score { color: var(--muted); font-size: 14px; }
   .lower { display: grid; grid-template-columns: minmax(240px, 300px) 1fr; gap: 16px; margin-top: 16px; }
-  @media (max-width: 760px) { .lower { grid-template-columns: 1fr; } }
+  .mini-tuner { display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .mini-tuner .row { display: flex; align-items: center; gap: 10px; }
+  .mini-tuner .mt-note { font: 700 24px/1 Georgia, serif; min-width: 52px; }
+  .mini-tuner .mt-sub { font-size: 12px; color: var(--muted); min-width: 96px; }
+  .mini-tuner .meter { flex: 1; height: 26px; margin: 0; }
+  .mini-tuner .verdict { margin-top: 8px; min-height: 0; padding: 8px 10px; font-size: 14px; }
+  @media (max-width: 760px) {
+    .lower { grid-template-columns: 1fr; }
+    .mini-tuner { display: block; }
+    .info-card .tuner { display: none; }
+    .wrap { padding: 0 10px 24px; }
+    header { padding: 14px 14px 2px; }
+    header p { font-size: 13px; }
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; padding: 10px 12px; }
+    .controls select, .controls input[type=number] { width: 100%; }
+    .controls label.check { padding-bottom: 0; font-size: 13px; }
+    .controls #newBtn { grid-column: 1 / -1; justify-content: center; }
+    .transport { gap: 6px; }
+    .transport button { padding: 6px 9px; font-size: 14px; }
+    .transport .spacer { display: none; }
+    .transport .score { order: 9; width: 100%; font-size: 13px; }
+    #micBtn { order: 10; width: 100%; justify-content: center; }
+  }
   #board { display: block; width: 100%; height: auto; max-height: 80vh; cursor: crosshair; user-select: none; }
   .board-card h3, .info-card h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
   .bignote { font-size: 64px; font-weight: 700; line-height: 1; margin: 6px 0 2px; font-family: Georgia, "Times New Roman", serif; }
@@ -138,6 +160,14 @@
       <span class="spacer"></span>
       <span class="score" id="score"></span>
       <button id="micBtn" title="Listen with the microphone (M)">🎤 Start listening</button>
+    </div>
+    <div class="mini-tuner" aria-live="polite">
+      <div class="row">
+        <span class="mt-note" id="mtNote">–</span>
+        <span class="mt-sub" id="mtSub">Mic off</span>
+        <div class="meter"><div class="mid"></div><div class="needle" id="mtNeedle"></div></div>
+      </div>
+      <div class="verdict" id="mtVerdict">Tap “Start listening”, then play the highlighted note.</div>
     </div>
     <div class="banner" id="banner"></div>
   </div>
@@ -447,6 +477,13 @@ function renderStaff() {
   // final double bar
   el('line', { x1:width - 12, x2:width - 12, y1:TOP, y2:BOTTOM, stroke:'#3a3027', 'stroke-width':1 }, svg);
   el('line', { x1:width - 7, x2:width - 7, y1:TOP, y2:BOTTOM, stroke:'#3a3027', 'stroke-width':3.5 }, svg);
+  // keep the current note in view when the staff scrolls sideways (phones)
+  const box = svg.parentElement;
+  if (n && box.scrollWidth > box.clientWidth) {
+    const cx = xs[state.idx] * svg.clientWidth / width;
+    if (cx < box.scrollLeft + 40 || cx > box.scrollLeft + box.clientWidth - 40)
+      box.scrollTo({ left: cx - box.clientWidth / 2, behavior: 'smooth' });
+  }
 }
 
 // ---------- Fingerboard rendering ----------
@@ -719,9 +756,8 @@ function stopMic() {
   boardLive = null;
   $('micBtn').textContent = '🎤 Start listening';
   $('micBtn').classList.remove('on');
-  $('heardNote').textContent = '–';
-  $('heardSub').textContent = 'Microphone off';
-  $('needle').classList.remove('live');
+  setHeard('–', 'Microphone off', 'Mic off');
+  setNeedle(null);
   $('levelBar').style.width = '0';
   renderBoard();
 }
@@ -752,9 +788,8 @@ function micLoop(now) {
 
 function showHeard(freq, msg) {
   if (freq == null) {
-    $('heardNote').textContent = '–';
-    $('heardSub').textContent = msg;
-    $('needle').classList.remove('live');
+    setHeard('–', msg, msg.replace('Listening… ', '').replace(/[()]/g, ''));
+    setNeedle(null);
     if (boardLive) { boardLive = null; renderBoard(); }
   }
 }
@@ -763,16 +798,14 @@ function evaluate(freq, now) {
   const midiF = 69 + 12 * Math.log2(freq / settings.a4);
   const nearest = Math.round(midiF);
   const centsNearest = Math.round((midiF - nearest) * 100);
-  $('heardNote').textContent = midiName(nearest);
-  $('heardSub').textContent = `${freq.toFixed(1)} Hz · ${centsNearest >= 0 ? '+' : ''}${centsNearest}¢`;
+  const centsTxt = `${centsNearest >= 0 ? '+' : ''}${centsNearest}¢`;
+  setHeard(midiName(nearest), `${freq.toFixed(1)} Hz · ${centsTxt}`, `${freq.toFixed(0)} Hz · ${centsTxt}`);
 
   const note = state.notes[state.idx], f = state.fings[state.idx];
   if (!note || state.finished) return;
   const target = note.midi;
   const cents = (midiF - target) * 100;
-  const needle = $('needle');
-  needle.classList.add('live');
-  needle.style.left = (50 + Math.max(-50, Math.min(50, cents))) + '%';
+  setNeedle(cents);
 
   const good = Math.abs(cents) <= settings.tol;
   boardLive = { si: f.si, n: midiF - STRINGS[f.si].midi, good };
@@ -838,9 +871,23 @@ function finish() {
 function hideBanner() { $('banner').classList.remove('show'); }
 
 function setVerdict(text, cls) {
-  const v = $('verdict');
-  v.textContent = text;
-  v.className = 'verdict' + (cls ? ' ' + cls : '');
+  for (const id of ['verdict', 'mtVerdict']) {
+    const v = $(id);
+    v.textContent = text;
+    v.className = 'verdict' + (cls ? ' ' + cls : '');
+  }
+}
+function setHeard(name, sub, shortSub) {
+  $('heardNote').textContent = name; $('heardSub').textContent = sub;
+  $('mtNote').textContent = name; $('mtSub').textContent = shortSub;
+}
+function setNeedle(cents) {
+  for (const id of ['needle', 'mtNeedle']) {
+    const n = $(id);
+    if (cents == null) { n.classList.remove('live'); continue; }
+    n.classList.add('live');
+    n.style.left = (50 + Math.max(-50, Math.min(50, cents))) + '%';
+  }
 }
 
 // ---------- Controls ----------
