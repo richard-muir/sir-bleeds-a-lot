@@ -2,7 +2,7 @@
 
 A browser game: a medieval knight against escalating waves of angry peasants. Grim world, dry jokes.
 
-This is **Milestone 1 (playable core)** of the brief: one arena, one polished moveset (one-handed weapon and shield), soft targeting and lock-on, three peasant types, five waves, HUD, saving. The armoury, bosses, Smithy and the rest come in later milestones.
+This is **Milestone 1 (playable core)** of the brief plus its first three boss knights: one arena, one polished moveset (one-handed weapon and shield), soft targeting and lock-on, three peasant types, eleven waves across three tales, a boss at the end of each tale, HUD, saving. The armoury, Smithy and the rest come in later milestones.
 
 ## Run, test, build
 
@@ -45,6 +45,8 @@ For Netlify or similar: build command `npm run build`, publish directory `dist`.
 
 Combos: light-light-light, light-light-heavy (sweep), light-heavy (armour-breaker), sprint + light, dodge then light, parry then light (riposte).
 
+To fight a boss without playing up to him, pick him under **Duel a knight** on the title screen, or add `?boss=1`, `2` or `3` to the URL. Duels do not change your saved wave.
+
 The debug panel can skip to a wave, add gold, toggle invincibility, show hitboxes and targeting scores, spawn peasants (including a crowd of 40 for performance checks), swap between the mail and plate kits, and run an autoplay bot.
 
 ## Engine choice
@@ -60,8 +62,9 @@ src/
     damage.ts     pure damage and limb-loss rules
     targeting.ts  soft-target scoring and stickiness
     ai.ts         peasant brain; outputs Commands
+    bossai.ts     boss knight brain; outputs Commands
     waves.ts      deterministic wave generation
-  data/     Everything tunable: moves, gear, peasants, waves, names, barks, tuning numbers
+  data/     Everything tunable: moves, gear, peasants, bosses, waves, names, barks, tuning numbers
   input/    Devices -> actions -> Command. The only place keys and buttons are read
   render/   Scene, camera, gore, post-processing, and the characters:
     assets.ts     loads the model library (GLB) and its data
@@ -82,7 +85,7 @@ public/models/  The packed models and animations the game loads
 public/music/   Drop-in folder for real music tracks
 ```
 
-Every fighter, player or peasant, is driven by a `Command` (`src/sim/types.ts`): a move vector, a button bitmask, an aim yaw and a lock target. The local player, the AI and a future network peer all produce the same structure. Boss knights will use it too.
+Every fighter, player or peasant, is driven by a `Command` (`src/sim/types.ts`): a move vector, a button bitmask, an aim yaw and a lock target. The local player, the AI and a future network peer all produce the same structure. Boss knights use it too.
 
 ## How to add things
 
@@ -101,7 +104,7 @@ Every fighter, player or peasant, is driven by a `Command` (`src/sim/types.ts`):
 node scripts/build-assets.mjs <folder with the raw GLB and JSON exports>
 ```
 
-It writes `public/models/` (about 21 MB in, 11 MB out). Positions stay full precision on purpose: garments are fitted to bodies through each body's own bind pose, which quantised positions would break.
+It writes `public/models/` (about 25 MB in, 13 MB out). Positions stay full precision on purpose: garments are fitted to bodies through each body's own bind pose, which quantised positions would break.
 
 **A wave.** Add a `WaveDef` to `src/data/waves.ts`: title, announcer line, groups of peasants, how many may attack at once, and how fast they arrive.
 
@@ -109,7 +112,12 @@ It writes `public/models/` (about 21 MB in, 11 MB out). Positions stay full prec
 
 **Jokes.** Names, barks, death lines and finisher captions are all in `src/data/text.ts` and `src/data/moves.ts`.
 
-**A boss knight** (Milestone 3). Bosses will be `FighterDef`s with a kit from `KITS` and the knight's moveset, driven by an AI that outputs Commands. The elite "foreman" on wave 5 already exercises the poise bar and the non-lethal finisher path that bosses need.
+**A boss knight.**
+1. Add a `FighterDef` with a `boss` block to `src/data/bosses.ts`: name card, attack patterns (which button opens, what follows, at what range, how often), guard and dodge chances, the trick, and barks.
+2. Give him a kit in `KITS` and a moveset in `src/data/moves.ts`. Each boss move names a knight clip in `MOVE_CLIP` (`src/render/rig.ts`).
+3. Dress him in `BOSS_LOOK` (`src/render/folk.ts`). Any piece in `knight.glb`, `peasants.glb` or `bosses.glb` can be worn. List which meshes go when a piece breaks in `BREAKS`.
+4. Put him in `src/data/waves.ts` with `duel(...)`. The title screen, debug panel and `?boss=` pick him up from there.
+5. The tricks are `stubborn` (loses a limb instead of dying), `yield` (false surrender) and `eat` (heals unless hit). A new one needs a case in `stepAct` in `src/sim/world.ts` and in `thinkBoss` in `src/sim/bossai.ts`.
 
 **Music.** Put audio files in `public/music/` and list them in `public/music/tracks.json`:
 
@@ -124,7 +132,10 @@ While the lists are empty, synthesised placeholder loops play.
 Calls made where the brief was silent or contradicted itself.
 
 - **Milestone 1 scope follows section 5, not the shorter list in section 10.** Dodge, parry and riposte, the full combo table, shield bash, the Wrath meter with the shield-charge special, finishers, input buffering, cancel windows, hit-stop and basic morale are all in, because they are what makes the moveset feel right. Bloodrage is not; it is the first thing to build in Milestone 2.
-- **Five waves, the fifth led by an elite foreman** standing in for Sir Vival, who arrives with the boss system in Milestone 3.
+- **Three tales, each ending in its knight.** Tale 1 is four waves (the elite foreman leads the fourth) and Sir Vival. Tales 2 and 3 are two waves each and then Sir Render and Sir Loin of Beef, because the peasants those tales are meant to have do not exist yet.
+- **A boss is broken, not knocked down.** Emptying his poise staggers him once and opens a finisher that takes a fifth of his health; after that he cannot be broken again for eight seconds. Without that he could be finished over and over.
+- **Nobody can act during a boss's entrance**, and lock-on takes hold when it ends.
+- **A red glint means the blow goes through a guard**, so dodge it.
 - **Surfaces are painted by the graphics card at start-up.** Mud, cobbles, timber, stone, plaster, thatch and shingles are small shaders in `src/render/scenery/textures.ts`, so the battlefield adds nothing to the download. Rain, smoke, flames, sparks, ash and crows are also moved entirely on the graphics card.
 - **Four fire lights, shared.** They move to whichever fires are nearest the camera, so more fires can burn without more lights.
 - **WebGL 2 renderer for now.** Three's WebGPU renderer needs a different material and post-processing stack. It is deferred to Milestone 4 so it does not hold up combat feel.
@@ -132,7 +143,7 @@ Calls made where the brief was silent or contradicted itself.
 - **The simulation leads, the animation follows.** Clips are stretched so that wind-up, blow and recovery match `src/data/moves.ts`. Hits never depend on the animation.
 - **Lost limbs and broken armour are the real pieces.** The limb that is cut off is the same mesh, with whatever sleeve or plate was on it, and the wound is a modelled stump. Broken armour shows the clothing under it. Deaths are Rapier ragdolls started from the pose at the moment of death.
 - **If the browser refuses to capture the mouse** (some embedded pages do), the camera follows ordinary mouse movement instead.
-- **Model gallery.** Add `?gallery=all` to the URL (or `knight`, `plate`, `mob`, `farmhand`, `woodcutter`, `foreman`) to inspect models without a fight. Options: `rot` (degrees), `dist`, `h` (look height), `n`, `blood` (0 to 1), `break` (armour piece ids), `spin=1`, `kill=1` (drop everyone as ragdolls), `sever=armR,legL` (with `kill`).
+- **Model gallery.** Add `?gallery=all` to the URL (or `knight`, `plate`, `mob`, `farmhand`, `woodcutter`, `foreman`, `bosses`, `sirVival`, `sirRender`, `sirLoin`) to inspect models without a fight. Options: `rot` (degrees), `dist`, `h` (look height), `n`, `blood` (0 to 1), `break` (armour piece ids), `spin=1`, `kill=1` (drop everyone as ragdolls), `sever=armR,legL` (with `kill`).
 - **Rapier drives only cosmetic physics** (severed limbs, heads, dropped weapons, ragdolls). Hits use the sim's own deterministic arc-and-reach test on a 2D plane, so the same commands always give the same fight, which future PvP needs.
 - **Hit-stop lives in the simulation** (as frozen ticks) so it stays deterministic.
 - **Only cuts sever limbs.** Blunt and pierce damage the limb and the health bar but leave it attached.
@@ -155,20 +166,22 @@ Calls made where the brief was silent or contradicted itself.
 - Soft targeting with scoring, stickiness and the attacker-first rule; hard lock-on with flick switching and auto-switch on kill; debug overlay of scores.
 - Damage by type against armour per body zone; armour wear and breakage; limb loss for everyone.
 - Three peasant types with distinct behaviour, attack tokens, telegraphed attacks, names, barks, morale and fleeing.
-- Five data-driven waves, rewards summary, retry on death with the kit from the wave start.
+- Three boss knights (from Milestone 3): own armour, faces, weapons and movesets, one trick each, entrance with name card, health bar, title-screen duels.
+- Eleven data-driven waves, rewards summary, retry on death with the kit from the wave start.
 - Arena, weather, fires, gore (sprays, pooling decals, severed limbs with physics, blood building up on clothes and armour), gore level setting.
 - HUD with paper doll, off-screen threat markers, target plate, combo counter; title, pause and settings screens; saving.
 - Blender characters: knight in mail or plate, five peasant bodies with mixed clothes, heads and tools, authored animation, limbs and armour that come off.
-- Debug panel and 25 unit tests.
+- Debug panel and 31 unit tests.
 
 **Rough**
 
+- Boss difficulty was set with a scripted player only: a careful one beat Sir Vival and Sir Render most of the time and Sir Loin a little over half. The brief's boss rewards (named items and traits) wait for the armoury.
 - Feel has only been checked by automated runs and screenshots in a headless browser. That includes real key and mouse input, dying and retrying, and finishing wave 5, but no person has played this version yet. The targeting acceptance test (9 in 10 intended hits in a crowd of 20+) and the frame-rate target need a human on real hardware.
 - Sound is still synthesised placeholder. Cloth has no motion of its own.
 - Ragdolls do not collide with other corpses (only with the ground, the square's furniture and loose limbs), so bodies can overlap in a pile.
 - The knight has no roll animation for a light kit; no light kit exists yet, so nothing uses it.
 - The frame rate on a real graphics card has not been measured. With 30 peasants on screen it draws about 230 to 350 calls and up to 1.2 million triangles, shadows included; the scenery is about 136,000 of those, plus the shadows of the square. If it is slow, choose Low quality in Settings and reload.
-- The models add 11 MB to the first load.
+- The models add 13 MB to the first load.
 - Rapier is the largest piece of code (1.7 MB gzipped). It now loads after the title screen; until it arrives, severed limbs vanish instead of flying and corpses fall by animation.
 
 **Suggested balance tweaks to try first**

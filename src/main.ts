@@ -120,7 +120,7 @@ async function boot(): Promise<void> {
   (window as unknown as Record<string, unknown>).__game = hook;
 
   function frame(now: number): void {
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); // the first frame can be stamped before the loop was set up
     last = now;
     frames++; fpsT += dt;
     if (fpsT >= 0.5) { ui.fps = frames / fpsT; frames = 0; fpsT = 0; }
@@ -199,7 +199,7 @@ function gallery(renderer: GameRenderer, q: URLSearchParams): void {
   const start = performance.now();
   const loop = (now: number) => {
     if (hook.hold) return; // a test script is driving
-    const dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt;
+    const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now; t += dt;
     for (const f of world.fighters) { if (f.state !== 'dead') f.facing = Math.PI + rot + (q.has('spin') ? t * 0.6 : 0); f.blood = blood; }
         renderer.frame(world, dt, dt, { yaw: 0, pitch: 0, lock: 0, debugHitboxes: false, paused: false, menu: false, cam: { pos: [cx, h + dist * 0.12, cz - dist], look: [cx, h, cz], fov: 34 } });
     if (!broke && q.get('break')) { broke = true; for (const id of q.get('break')!.split(',')) renderer.rigOf(k.id)?.breakArmour(id); }
