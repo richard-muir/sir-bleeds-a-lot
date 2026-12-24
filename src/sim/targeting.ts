@@ -7,7 +7,12 @@ export interface TargetScore { id: number; score: number; angle: number; dist: n
 
 export function isFinishable(f: Fighter): boolean {
   if (f.state === 'dead' || f.state === 'gone' || f.state === 'finished') return false;
+  if (f.def.boss) return isHelpless(f) || (f.state === 'stagger' && f.stateDur >= TUNING.combat.brokenTime);
   return f.state === 'down' || f.crippled || (f.state === 'stagger' && (f.elite || f.maxPoise > 0));
+}
+/** A boss with nothing left to fight with, or one who has surrendered and means it. */
+export function isHelpless(f: Fighter): boolean {
+  return !!f.def.boss && ((f.state === 'act' && f.stateDur > 100) || (['armL', 'armR', 'legL', 'legR'] as const).every((l) => f.limbs[l].state !== 'ok'));
 }
 export function isThreat(f: Fighter): boolean {
   return f.state === 'attack' && f.phase !== 'recovery';

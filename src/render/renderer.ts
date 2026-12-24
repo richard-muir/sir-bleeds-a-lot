@@ -9,6 +9,7 @@ import { angleDiff, DEG } from '../sim/rng';
 import type { Fighter, Limb, SimEvent, Zone } from '../sim/types';
 import type { World } from '../sim/world';
 import { Arena } from './arena';
+import { BOSS_LOOK } from './folk';
 import { SUN } from './scenery/air';
 import { Gore, type GoreLevel } from './gore';
 import { LIMB_LEN, Rig } from './rig';
@@ -151,8 +152,8 @@ export class GameRenderer {
   // ---------------------------------------------------------------- views
 
   private makeView(f: Fighter, kit?: string): View {
-    const knight = f.def.look === 'knight';
-    const rig = new Rig(f.elite ? 'foreman' : f.def.look, f.weapon?.model ?? null, { scale: knight ? 1.04 : f.elite ? 1.1 : 1, kit, shield: !!f.shield, seed: (f.id * 2654435761 + this.crowdSeed) >>> 0 });
+    const knight = f.def.look === 'knight', shield = f.shield ? BOSS_LOOK[f.def.look]?.shield ?? 'HeaterShield' : undefined;
+    const rig = new Rig(f.elite ? 'foreman' : f.def.look, f.weapon?.model ?? null, { scale: knight ? 1.04 : f.elite ? 1.1 : 1, kit, shield, seed: (f.id * 2654435761 + this.crowdSeed) >>> 0 });
     this.scene.add(rig.root);
     const v: View = { rig, f, x: f.x, z: f.z, yaw: f.facing, px: f.x, pz: f.z, vx: 0, vz: 0, kit, sink: 0, hitX: 0, hitZ: 1, hitHeavy: false };
     rig.root.position.set(f.x, 0, f.z); rig.root.rotation.y = f.facing;
@@ -241,7 +242,8 @@ export class GameRenderer {
       case 'bark': v?.rig.shout(1.4); if (v && v.f.state === 'idle' && !v.f.ai?.hasToken && v.f.ai?.mode === 'ring' && Math.random() < 0.6) v.rig.play('Jeer'); break;
       case 'wave': if (e.phase === 'cleared' || e.phase === 'victory') this.views.get(world.knight.id)?.rig.play('Victory'); break;
       case 'windup':
-        if (v && v.f.team === 1 && v.rig.weapon) this.glint(v, 0.7, 0xfff2d8);
+        // A red glint means the shield will not help.
+        if (v && v.f.team === 1 && (v.rig.weapon || v.f.def.boss)) { const m = v.f.move, red = m?.unblockable || m?.guardBreak; this.glint(v, red ? 1.7 : v.f.def.boss ? 1 : 0.7, red ? 0xff3020 : 0xfff2d8); }
         break;
       case 'parry': {
         const a = this.views.get(e.by);
@@ -289,7 +291,7 @@ export class GameRenderer {
   private ragdoll(v: View): void {
     const R = this.gore.R, w = this.gore.physics;
     if (!R || !w || v.rig.ragdoll) return;
-    const push = (v.hitHeavy ? 4.2 : 2.8) * (v.f.elite ? 0.6 : 1);
+    const push = (v.hitHeavy ? 4.2 : 2.8) * (v.f.elite || v.f.def.boss ? 0.6 : 1);
     const r = v.rig.startRagdoll(R, w, new THREE.Vector3(v.vx * 0.8, 0, v.vz * 0.8), new THREE.Vector3(v.hitX * push, 1.2, v.hitZ * push));
     this.gore.addRagdoll(r);
   }
@@ -339,7 +341,7 @@ export class GameRenderer {
     const st = this.views.get(k.softTarget), lt = this.views.get(o.lock);
     this.ring.visible = !!st && !lt && world.wave.phase === 'fight' && !o.menu;
     if (st) { this.ring.position.set(st.x, 0.03, st.z); this.ring.scale.setScalar(st.rig.scale); }
-    this.lockRing.visible = !!lt;
+    this.lockRing.visible = !!lt && world.wave.phase !== 'intro';
     if (lt) { this.lockRing.position.set(lt.x, 0.035, lt.z); this.lockRing.rotation.z += dt * 1.5; }
 
     this.updateTrail(kv, k);
@@ -461,8 +463,26 @@ export class GameRenderer {
     this.trauma = Math.max(0, this.trauma - dt * 1.9);
     const s = this.trauma * this.trauma, t = this.time * 38;
     this.camera.rotation.x += Math.sin(t * 1.1) * 0.02 * s; this.camera.rotation.y += Math.sin(t * 1.37 + 2) * 0.02 * s; this.camera.rotation.z += Math.sin(t * 0.93 + 4) * 0.025 * s;
+    this.stage(world, dt);
     const fov = 58 + (k.sprinting ? 4 : 0) - this.fin * 10;
     if (Math.abs(this.camera.fov - fov) > 0.05) { this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-6 * dt)); this.camera.updateProjectionMatrix(); }
+  }
+
+  private staged = 0;
+  /** A boss's entrance: the camera goes to meet him, then swings back behind the knight. */
+  private stage(world: World, dt: number): void {
+    const b = world.boss, v = b && this.views.get(b.id), T = TUNING.boss.introTime;
+    const on = !!v && world.wave.phase === 'intro' && world.wave.t < T - 0.9;
+    this.staged = on && world.wave.t < 0.3 ? 1 : this.staged + ((on ? 1 : 0) - this.staged) * (1 - Math.exp(-4.5 * dt));
+    if (!v || this.staged < 0.002) return;
+    const s = v.rig.scale, t = world.wave.t, yaw = v.yaw + 0.62 - t * 0.09, d = (3.3 - t * 0.16) * s;
+    const eye = new THREE.Vector3(v.x + Math.sin(yaw) * d, 0.95 * s, v.z + Math.cos(yaw) * d);
+    // The name card fills the left of the screen, so he stands to the right of it.
+    const side = this.camera.aspect > 1.1 ? 0.62 * s : 0;
+    const look = new THREE.Vector3(v.x - Math.cos(yaw) * side, 1.2 * s, v.z + Math.sin(yaw) * side);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, look, this.camera.up));
+    const k = this.staged * this.staged * (3 - 2 * this.staged);
+    this.camera.position.lerp(eye, k); this.camera.quaternion.slerp(q, k);
   }
 
   /** World point to screen pixels, for HUD elements pinned to things in the world. */

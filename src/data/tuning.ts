@@ -45,6 +45,21 @@ export const TUNING = {
     poiseRegen: 18,
     staggerTime: 0.45,
     staggerImmunity: 0.7,
+    /** A boss whose poise breaks reels this long, open to a finisher, then cannot be broken again for a while. */
+    brokenTime: 1.8,
+    brokenImmunity: 8,
+    /** Poise a parry takes from a boss, and how long it stops him. */
+    bossParryPoise: 45,
+    bossParryStagger: 0.8,
+    /** Fraction of a boss's health one finisher takes. */
+    bossFinisher: 0.2,
+    /** Sir Vival's health after each limb he gives up. */
+    stubbornHp: [0.75, 0.65, 0.55, 0.12],
+    eatTime: 3.2,
+    eatHeal: 17,
+    /** Damage that makes him drop his dinner. */
+    eatSpill: 14,
+    yieldTime: 5,
     downTime: 1.5,
     getupTime: 0.55,
     unarmouredMul: 1.25,
@@ -58,6 +73,7 @@ export const TUNING = {
     bleedKnight: 1.5,
     bleedKnightTime: 6,
   },
+  boss: { introTime: 5.6, tauntGap: [7, 13] as [number, number], ring: 3.1 },
   wrath: { max: 100, bar: 100 / 3, hit: 4, kill: 8, parry: 10, sever: 10, drain: 3, drainDelay: 5 },
   ai: {
     tokenInterval: 0.25,

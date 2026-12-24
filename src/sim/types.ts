@@ -10,6 +10,8 @@ export const ZONES: Zone[] = ['head', 'torso', 'armL', 'armR', 'legL', 'legR'];
 /** Button bitmask carried by a Command. The sim derives press/release edges itself. */
 export const BTN = {
   LIGHT: 1, HEAVY: 2, BLOCK: 4, DODGE: 8, KICK: 16, SPRINT: 32, SPECIAL: 64, FINISH: 128,
+  /** A boss's own trick (feigned surrender, a meal). Does nothing for anyone else. */
+  ACT: 256,
 } as const;
 
 /**
@@ -36,6 +38,10 @@ export interface MoveDef {
   recovery: number;
   /** Multiplier on weapon damage. */
   dmg: number;
+  /** Base damage that ignores the weapon (shoves, body slams). */
+  flat?: number;
+  /** Fraction of the armour this ignores: a point put through the gaps. */
+  gaps?: number;
   type?: DamageType;
   /** Full arc in degrees. */
   arc: number;
@@ -74,6 +80,10 @@ export interface Moveset {
   riposte?: string;
   kick?: string;
   special?: string;
+  /** Can hold a guard. */
+  guard?: boolean;
+  /** Straight out of a boss's trick. */
+  betray?: string;
 }
 
 export interface WeaponDef {
@@ -120,7 +130,27 @@ export interface LimbState {
 
 export type FighterState =
   | 'idle' | 'attack' | 'block' | 'dodge' | 'stagger' | 'down' | 'getup'
-  | 'dead' | 'finishing' | 'finished' | 'gone';
+  | 'dead' | 'finishing' | 'finished' | 'gone' | 'act';
+
+export type BossAct = 'yield' | 'eat';
+type BossInput = 'light' | 'heavy' | 'kick' | 'special' | 'sprint';
+/** One way a boss may attack: an opening press, then the presses that chain off it. */
+export interface BossPattern { open: BossInput; chain: ('light' | 'heavy')[]; min: number; max: number; weight: number; needs?: Limb }
+export interface BossDef {
+  title: string;
+  epithet: string;
+  /** Dry lines for the intro card. */
+  record: string[];
+  tip: string;
+  trick: 'stubborn' | BossAct;
+  /** Health fractions at which he uses his trick, once each. */
+  acts: number[];
+  patterns: BossPattern[];
+  /** Chance to raise a guard, or step away, when he sees a swing start. */
+  guard: number;
+  dodge: number;
+  barks: Record<string, string[]>;
+}
 
 export interface FighterDef {
   id: string;
@@ -146,6 +176,7 @@ export interface FighterDef {
   builds?: string[];
   /** Visual key for the renderer. */
   look: string;
+  boss?: BossDef;
 }
 
 export interface AIState {
@@ -159,6 +190,10 @@ export interface AIState {
   barkT: number;
   charging: boolean;
   fleeT: number;
+  /** Boss: presses still to come in this combo, the attack being closed in for, and time left on guard. */
+  chain: ('light' | 'heavy')[];
+  pattern: BossPattern | null;
+  guardT: number;
 }
 
 export interface Fighter {
@@ -222,6 +257,11 @@ export interface Fighter {
   ai: AIState | null;
   lastHitBy: number;
   combatT: number;
+  act: BossAct | null;
+  /** Tricks used so far. */
+  acts: number;
+  /** Damage taken since the current state began. */
+  hurt: number;
 }
 
 export type SimEvent =

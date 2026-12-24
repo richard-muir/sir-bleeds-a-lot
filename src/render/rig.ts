@@ -4,7 +4,7 @@ import type { Fighter, Limb } from '../sim/types';
 import { library, type Build, type PartMesh } from './assets';
 import { copyPose, layerUpper, mix, newPose, sample, turnHips, type Clip, type Pose } from './clips';
 import { dress, Figure, type Worn } from './figure';
-import { BREAKS, KNIGHT_FACE, KNIGHT_WEAR, rollPerson } from './folk';
+import { BOSS_LOOK, BREAKS, KNIGHT_FACE, KNIGHT_WEAR, rollPerson } from './folk';
 import { BLOOD_LEVELS, material } from './materials';
 import { Ragdoll, type RapierNS } from './ragdoll';
 
@@ -28,6 +28,9 @@ const CUT: Record<Limb, { joint: string; end: string; segs: string[]; stump: str
 export const MOVE_CLIP: Record<string, string> = {
   l1: 'Light1', l2: 'Light2', l3: 'Light3', heavy: 'Heavy', sweep: 'Sweep', breaker: 'ArmourBreaker', sprintAtk: 'RunAttack',
   dodgeAtk: 'DodgeAttack', riposte: 'Riposte', bash: 'ShieldBash', charge: 'ShieldCharge',
+  // Boss knights share the clips, slowed to match their longer wind-ups.
+  stab1: 'Riposte', stab2: 'Light2', stab3: 'ArmourBreaker', pin: 'ArmourBreaker', lunge: 'RunAttack', dagger: 'ShieldBash', betrayal: 'Riposte',
+  maul1: 'Light1', maul2: 'Light2', smash: 'Heavy', slam: 'ShieldCharge',
 };
 const TOOL_ATTACK = { Fork: 'Fork_Thrust', Axe: 'Axe_Chop', Club: 'Club_Swing' };
 
@@ -67,7 +70,14 @@ export class Rig {
   private gone = new Set<string>();
   private lost = new Set<Limb>();
   private hidden = new Set<string>();
+  /** Uses the knights' clips and full detail: the player, and boss knights. */
   private knight: boolean;
+  /** Pieces of him that only show once the helm is off. */
+  private under: string[] = [];
+  private speaks: boolean;
+  private larder: THREE.Object3D[] = [];
+  private meal: THREE.Object3D | null = null;
+  private sunk = 0;
   private set: 'Fork' | 'Axe' | 'Club' | 'Knight';
   private hand2 = 0;
   private lean = 0;
@@ -90,17 +100,29 @@ export class Rig {
   private fl = { x: 0, vx: 0, z: 0, vz: 0 };
   private gaze = { yaw: 0, vy: 0, pitch: 0, vp: 0 };
 
-  constructor(public look: string, weapon: string | null, opts: { scale?: number; kit?: string; shield?: boolean; seed?: number; lods?: boolean } = {}) {
+  constructor(public look: string, weapon: string | null, opts: { scale?: number; kit?: string; shield?: string; seed?: number; lods?: boolean } = {}) {
     const L = library();
-    this.knight = look === 'knight';
+    const boss = BOSS_LOOK[look];
+    this.knight = look === 'knight' || !!boss;
+    this.speaks = look !== 'knight';
     const stumps = Object.values(CUT).map((c) => `Stump_${c.stump}_Body`), limbs = Object.values(CUT).map((c) => `Stump_${c.stump}_Limb`);
     for (const s of [...stumps, ...limbs]) this.hidden.add(s);
     let worn: (lod: 0 | 1) => Worn[], morphs: Record<string, number>;
     const wounds = (wear: Map<string, string>) => { for (const s of [...stumps, ...limbs]) wear.set(s, '#ffffff'); return wear; };
-    if (this.knight) {
+    if (boss) {
+      this.build = L.build(boss.build);
+      this.scale = boss.scale;
+      this.under = Object.keys(boss.hair);
+      for (const k of this.under) this.hidden.add(k);
+      const wear = wounds(new Map(Object.entries(boss.wear))), face = new Map([...Object.entries(boss.face), ...Object.entries(boss.hair)]);
+      const own = [...L.knight.filter((p) => !(p.item === 'Body' && p.seg === 'Head')), ...L.bosses];
+      worn = () => [...dress(own, wear), ...dress(L.folk[0], face)];
+      morphs = { Tucked: 1 };
+    } else if (this.knight) {
       this.build = L.build('Knight');
       this.scale = opts.scale ?? 1;
-      for (const k of KNIGHT_FACE.keys()) this.hidden.add(k);
+      this.under = [...KNIGHT_FACE.keys()];
+      for (const k of this.under) this.hidden.add(k);
       const wear = wounds(new Map((KNIGHT_WEAR[opts.kit ?? 'mail'] ?? KNIGHT_WEAR.mail).map((i) => [i, '#ffffff'])));
       // The bare head under the helm is a placeholder; a real face is borrowed from the village.
       const own = L.knight.filter((p: PartMesh) => !(p.item === 'Body' && p.seg === 'Head'));
@@ -130,7 +152,9 @@ export class Rig {
       const info = L.toolInfo[weapon];
       if (info) { this.set = info.clips; this.hand2 = info.hand2 ?? 0; }
     }
-    if (opts.shield) this.shield = this.prop('HeaterShield', this.bones.ShieldSocket);
+    if (opts.shield) this.shield = this.prop(opts.shield, this.bones.ShieldSocket);
+    if (boss?.offhand) this.shield = this.prop(boss.offhand, this.bones.LeftHandSocket);
+    if (boss?.larder) this.stock(boss.larder);
     this.root.scale.setScalar(this.scale);
   }
 
@@ -149,6 +173,36 @@ export class Rig {
     if (socket === this.bones.RightHandSocket) this.tip = box.max.y;
     socket.add(g);
     return g;
+  }
+
+  /** Hang joints of beef from the belt, by the bone, and keep one ready for the hand. */
+  private stock(n: number): void {
+    this.root.updateWorldMatrix(true, true);
+    const hips = this.bones.Hips, at = hips.getWorldPosition(new THREE.Vector3());
+    for (let i = 0; i < n; i++) {
+      const a = [1.75, 2.3, -2.1][i % 3], g = this.prop('Haunch', this.root);
+      g.position.set(at.x + Math.sin(a) * 0.31, at.y + 0.06, at.z + Math.cos(a) * 0.27);
+      g.rotation.set(Math.PI + Math.cos(a) * 0.15, a, -Math.sin(a) * 0.12);
+      hips.attach(g);
+      this.larder.push(g);
+    }
+    this.meal = this.prop('Haunch', this.bones.LeftHandSocket);
+    this.meal.visible = false;
+  }
+  /** Bring the joint in his left hand up to his mouth, and tear at it. */
+  private feed(f: Fighter, out: number): void {
+    const m = this.meal!, bite = Math.sin(f.stateT * 7), up = smooth(0.25, 0.7, f.stateT) * out;
+    m.visible = up > 0.02;
+    if (!m.visible) return;
+    this.nudge(this.bones.Head, X, (0.12 + 0.1 * bite) * up);
+    this.root.updateWorldMatrix(true, true);
+    const head = this.bones.Head.getWorldPosition(new THREE.Vector3());
+    const local = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(this.root.quaternion).multiplyScalar(this.scale);
+    const mouth = head.clone().add(local(0, 0.075, 0.13)), fist = mouth.clone().add(local(0.2, -0.17 + 0.02 * bite, 0.2));
+    this.reach(this.bones.LeftHand.getWorldPosition(new THREE.Vector3()).lerp(fist, up));
+    m.parent!.updateWorldMatrix(true, false);
+    const dir = mouth.sub(m.parent!.getWorldPosition(this._v)).normalize();
+    m.quaternion.copy(m.parent!.getWorldQuaternion(this._p).invert()).multiply(this._q.setFromUnitVectors(Y, dir));
   }
 
   private show(lod: 0 | 1): void {
@@ -187,7 +241,7 @@ export class Rig {
     let loose: THREE.Object3D | null = null;
     if (items[0].startsWith('Head_') && !this.lost.has('head')) {
       loose = this.looseHead((item) => items.includes(item));
-      for (const k of KNIGHT_FACE.keys()) this.hidden.delete(k);
+      for (const k of this.under) this.hidden.delete(k);
     }
     for (const i of items) this.hidden.add(i);
     this.refresh();
@@ -303,8 +357,13 @@ export class Rig {
         const name = this.knight ? MOVE_CLIP[f.move!.id] ?? 'Light1' : TOOL_ATTACK[this.set as 'Fork'];
         const c = this.clip(name);
         sample(c, this.moveTime(f, c), out);
+        if (f.crippled) this.kneel(out, s[0], t);
         return { tag: `attack${f.move!.id}${this.swings}`, fade: Math.min(0.12, f.move!.windup * 0.6) };
       }
+      case 'act':
+        if (f.act === 'yield') return hold('KneelHold', t, 0.35, 'yield');
+        this.locomotion(f, dt, out, s);
+        return { tag: 'move', fade: 0.2 };
       case 'dodge': {
         const fwd = Math.sin(f.facing) * f.dodgeX + Math.cos(f.facing) * f.dodgeZ, left = Math.cos(f.facing) * f.dodgeX - Math.sin(f.facing) * f.dodgeZ;
         const name = Math.abs(fwd) >= Math.abs(left) ? (fwd > 0 ? 'DodgeForward' : 'DodgeBack') : left > 0 ? 'DodgeLeft' : 'DodgeRight';
@@ -316,7 +375,7 @@ export class Rig {
         return t < 0.52 ? hold('StaggerStart', t, 0.06) : hold('StaggerHold', t - 0.52, 0.12);
       }
       case 'down':
-        if (f.crippled && f.team === 1) { // drags himself along on his front
+        if (f.crippled && f.team === 1 && !f.def.boss) { // drags himself along on his front
           hold('DeathForward', t * 1.5, 0.12);
           return { tag: 'crawl', fade: 0.12 };
         }
@@ -341,6 +400,10 @@ export class Rig {
       return { tag: 'block', fade: 0.06 };
     }
     return { tag: 'move', fade: ai ? 0.22 : 0.16 };
+  }
+  /** On his knees from the waist down. */
+  private kneel(pose: Pose, spare: Pose, t: number): void {
+    copyPose(pose, spare); sample(this.clip('KneelHold'), t, pose); layerUpper(pose, spare);
   }
   private swings = 0;
   private lastStateT = 0;
@@ -399,6 +462,9 @@ export class Rig {
     const B = this.bones;
     this.list.forEach((b, i) => b.quaternion.fromArray(p.q, i * 4));
     B.Hips.position.set(p.hips[0] * this.build.legs, p.hips[1] * this.build.legs, p.hips[2] * this.build.legs);
+    // Nothing left to kneel on: he sits in the mud.
+    this.sunk += ((this.lost.has('legL') && this.lost.has('legR') ? 1 : 0) - this.sunk) * (1 - Math.exp(-7 * dt));
+    if (this.sunk > 0.001) B.Hips.position.y = lerp(B.Hips.position.y, 0.1 * this.build.legs, this.sunk);
     if (this.knight) B.ShieldSocket.position.fromArray(p.socket);
     for (const a of this.build.posture) this.list[a.bone].quaternion.premultiply(a.q);
 
@@ -423,25 +489,36 @@ export class Rig {
     [this.gaze.pitch, this.gaze.vp] = spring(this.gaze.pitch, this.gaze.vp, gp, 9, dt);
     this.nudge(B.Neck, Y, this.gaze.yaw * 0.35); this.nudge(B.Head, Y, this.gaze.yaw * 0.5); this.nudge(B.Head, X, this.gaze.pitch * 0.8);
 
-    if (f.state === 'down' && f.crippled && f.team === 1) { // clawing at the mud
+    if (f.state === 'down' && f.crippled && f.team === 1 && !f.def.boss) { // clawing at the mud
       const c = Math.sin(this.idleT * 3.2); this.idleT += dt;
       this.nudge(B.LeftArm, Y, -0.5 * c); this.nudge(B.RightArm, Y, -0.5 * c); this.nudge(B.Spine, Y, 0.12 * c);
     }
     this.grip();
+    if (this.meal) {
+      const eating = f.state === 'act' && f.act === 'eat';
+      this.larder.forEach((g, i) => { g.visible = i >= f.acts; });
+      if (eating && !this.lost.has('armL')) this.feed(f, Math.min(1, (f.stateDur - f.stateT) / 0.3)); else this.meal.visible = false;
+    }
 
     this.shoutT = Math.max(0, this.shoutT - dt);
     const attack = f.team === 1 && f.state === 'attack' && f.phase !== 'recovery';
-    if (!this.knight) this.figure.setShout(attack ? 0.8 : this.shoutT > 0 ? 0.35 + 0.35 * Math.sin(this.idleT * 17) : f.state === 'stagger' || f.state === 'finished' ? 0.5 : 0);
+    if (this.speaks) this.figure.setShout(attack ? 0.8 : this.shoutT > 0 ? 0.35 + 0.35 * Math.sin(this.idleT * 17) : f.state === 'stagger' || f.state === 'finished' ? 0.5 : 0);
   }
 
   /** Two-handed tools: bend the left arm so that the fist stays on the haft, whatever the body. */
   private grip(): void {
     const w = this.weapon;
     if (!this.hand2 || !w?.parent || this.lost.has('armL') || !/^(Fork|Axe)_|^move|^attack/.test(this.tag) || this.shot?.clip === 'Jeer') return;
-    const { LeftArm: u, LeftForeArm: fo, LeftHand: h, LeftHandSocket: k } = this.bones;
+    const { LeftHand: h, LeftHandSocket: k } = this.bones;
     this.root.updateWorldMatrix(true, true);
     const at = (b: THREE.Object3D) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
-    const sh = at(u), el = at(fo), wr = at(h), goal = w.localToWorld(new THREE.Vector3(0, this.hand2, 0)).add(wr).sub(at(k));
+    this.reach(w.localToWorld(new THREE.Vector3(0, this.hand2, 0)).add(at(h)).sub(at(k)));
+  }
+  /** Two-bone reach: put the left wrist at a world point, keeping the elbow on its side and the hand's own turn. */
+  private reach(goal: THREE.Vector3): void {
+    const { LeftArm: u, LeftForeArm: fo, LeftHand: h } = this.bones;
+    const at = (b: THREE.Object3D) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
+    const sh = at(u), el = at(fo), wr = at(h);
     const l1 = sh.distanceTo(el), l2 = el.distanceTo(wr), dir = goal.sub(sh), d = Math.min(dir.length(), (l1 + l2) * 0.995);
     dir.normalize();
     const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d), y = Math.sqrt(Math.max(0, l1 * l1 - x * x));

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MOVESETS } from '../src/data/moves';
 import { WEAPONS } from '../src/data/gear';
 import { TUNING } from '../src/data/tuning';
-import { WAVES } from '../src/data/waves';
+import { BOSS_WAVES, WAVES } from '../src/data/waves';
 import { applyHit, computeHit, pickZone, rawDamage } from '../src/sim/damage';
 import { pickSoftTarget, scoreCandidates } from '../src/sim/targeting';
 import { BTN, type Command } from '../src/sim/types';
@@ -107,14 +107,17 @@ describe('wave generation', () => {
       expect(a).toEqual(b);
       const want = def.groups.reduce((n, g) => n + g.count, 0);
       expect(a.length).toBe(want);
-      for (const g of def.groups) expect(a.filter((e) => e.type === g.type && e.elite === !!g.elite).length).toBe(g.count);
+      for (const g of def.groups) {
+        const same = (x: { type: string; elite?: boolean }) => x.type === g.type && !!x.elite === !!g.elite;
+        expect(a.filter(same).length).toBe(def.groups.filter(same).reduce((n, x) => n + x.count, 0));
+      }
     }
   });
   it('spawn times are ordered, and elites arrive last', () => {
-    const w = generateWave(WAVES[4], 7);
+    const w = generateWave(WAVES[3], 7);
     for (let i = 1; i < w.length; i++) expect(w[i].at).toBeGreaterThanOrEqual(w[i - 1].at);
     expect(w[w.length - 1].elite).toBe(true);
-    expect(w[w.length - 1].at).toBeLessThanOrEqual(WAVES[4].spawnOver + 1.6);
+    expect(w[w.length - 1].at).toBeLessThanOrEqual(WAVES[3].spawnOver + 1.6);
   });
   it('different seeds give different crowds', () => {
     expect(generateWave(WAVES[2], 1)).not.toEqual(generateWave(WAVES[2], 2));
@@ -150,7 +153,7 @@ describe('a whole fight', () => {
     const w = new World(5);
     w.cheats.invincible = true;
     let ticks = 0, maxAlive = 0;
-    while (w.wave.phase !== 'victory' && ticks < 60 * 60 * 12) {
+    while (w.wave.phase !== 'victory' && ticks < 60 * 60 * 25) {
       const k = w.knight;
       const t = w.get(k.softTarget) ?? w.enemies.find((e) => e.state !== 'dead' && e.state !== 'gone');
       const cmd: Command = { mx: 0, mz: 0, buttons: 0, aimYaw: k.facing, lock: 0 };
@@ -191,5 +194,74 @@ describe('a whole fight', () => {
     expect(w.wave.index).toBe(1);
     expect(w.knight.hp).toBe(w.knight.maxHp);
     expect(w.knight.armour[0].cond).toBeCloseTo(0.8);
+  });
+});
+
+describe('boss knights', () => {
+  const still: Command = { mx: 0, mz: 0, buttons: 0, aimYaw: 0, lock: 0 };
+  /** A duel with the entrance already over and the knight unable to die. */
+  const duel = (id: string) => {
+    const w = new World(3);
+    w.cheats.invincible = true;
+    w.startWave(BOSS_WAVES.find((b) => b.boss === id)!.wave);
+    for (let i = 0; i < 60 * 10 && w.wave.phase === 'intro'; i++) w.step(still);
+    expect(w.wave.phase).toBe('fight');
+    return { w, b: w.boss! };
+  };
+  /** A blow in the back, where no guard helps. */
+  const strike = (w: World) => {
+    const b = w.boss!, k = w.knight;
+    b.invuln = false; k.x = b.x - Math.sin(b.facing); k.z = b.z - Math.cos(b.facing);
+    w['onHit'](k, b, l1, 0, 1);
+  };
+  /** Steps until something is true, or fails. */
+  const until = (w: World, what: string, f: () => boolean, max = 60 * 20) => {
+    for (let i = 0; i < max; i++) { if (f()) return; w.step(still); }
+    expect.fail(`never happened: ${what}`);
+  };
+
+  it('nobody can swing or be hurt during the entrance', () => {
+    const w = new World(3);
+    w.startWave(BOSS_WAVES[0].wave);
+    const [x, z] = [w.knight.x, w.knight.z];
+    for (let i = 0; i < 120; i++) w.step({ ...still, mx: 1, buttons: BTN.LIGHT });
+    expect(w.wave.phase).toBe('intro');
+    expect([w.knight.x, w.knight.z, w.knight.state]).toEqual([x, z, 'idle']);
+  });
+  it('Sir Vival loses his limbs one at a time and only then dies', () => {
+    const { w, b } = duel('sirVival');
+    const left = () => (['armL', 'armR', 'legL', 'legR'] as const).filter((l) => b.limbs[l].state === 'ok').length;
+    for (let n = 3; n >= 0; n--) {
+      b.hp = 1; strike(w);
+      expect(left()).toBe(n);
+      expect(b.state).not.toBe('dead');
+      for (let i = 0; i < 120; i++) w.step(still);
+    }
+    b.hp = 1; strike(w);
+    until(w, 'Sir Vival dying', () => b.state === 'dead');
+  });
+  it('Sir Render yields when hurt, and stabs whoever stands close', () => {
+    const { w, b } = duel('sirRender');
+    b.hp = b.maxHp * 0.5;
+    until(w, 'a false surrender', () => b.state === 'act');
+    w.knight.x = b.x + 1.6; w.knight.z = b.z;
+    until(w, 'the betrayal', () => b.state === 'attack', 60 * 6);
+  });
+  it('Sir Loin heals if he is left to eat, and does not if he is hit', () => {
+    const meal = (hit: boolean) => {
+      const { w, b } = duel('sirLoin');
+      b.hp = b.maxHp * 0.6;
+      until(w, 'luncheon', () => b.state === 'act');
+      const before = b.hp;
+      if (hit) for (let i = 0; i < 4; i++) strike(w);
+      until(w, 'the end of luncheon', () => b.state !== 'act');
+      return b.hp - before;
+    };
+    expect(meal(false)).toBeGreaterThan(0);
+    expect(meal(true)).toBeLessThanOrEqual(0);
+  });
+  it('Sir Loin charges a knight who keeps his distance', () => {
+    const { w, b } = duel('sirLoin');
+    until(w, 'a slam', () => { if (b.state !== 'attack') { w.knight.x = b.x + (b.x > 0 ? -5 : 5); w.knight.z = b.z; } return b.move?.id === 'slam' && b.phase === 'active'; }, 60 * 40);
   });
 });

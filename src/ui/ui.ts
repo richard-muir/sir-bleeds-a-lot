@@ -1,8 +1,9 @@
 import { KITS } from '../data/gear';
+import { BOSSES } from '../data/bosses';
 import { FIGHTERS } from '../data/peasants';
-import { CLEAR_LINES, DEATH_LINES, VICTORY_LINE } from '../data/text';
+import { BOSS_CLEAR, CLEAR_LINES, DEATH_LINES, VICTORY_LINE } from '../data/text';
 import { TUNING } from '../data/tuning';
-import { WAVES } from '../data/waves';
+import { BOSS_WAVES, WAVES } from '../data/waves';
 import type { GameRenderer } from '../render/renderer';
 import type { SaveData } from '../save/save';
 import { armourOn } from '../sim/damage';
@@ -30,7 +31,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
 const dl = (rows: [string, string][]) => `<dl class="controls">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 
 export interface UIHandlers {
-  start(fromWave: number): void; resume(): void; quit(): void; next(): void; retry(): void;
+  start(fromWave: number, duel?: boolean): void; resume(): void; quit(): void; next(): void; retry(): void;
   settings(): void; debug(cmd: string, arg?: number | string): void;
 }
 
@@ -42,6 +43,7 @@ export class UI {
   private hp!: HTMLElement; private hpLag!: HTMLElement; private st!: HTMLElement; private wr: HTMLElement[] = [];
   private doll!: SVGElement; private waveEl!: HTMLElement; private leftEl!: HTMLElement; private goldEl!: HTMLElement;
   private target!: HTMLElement; private tName!: HTMLElement; private tHp!: HTMLElement; private tPoise!: HTMLElement;
+  private card!: HTMLElement; private bossEl!: HTMLElement;
   private combo!: HTMLElement; private hint!: HTMLElement; private announce!: HTMLElement; private caption!: HTMLElement; private cine!: HTMLElement;
   private kitEl!: HTMLElement;
   private layer = el('div'); private prompt = el('div', 'prompt hidden', 'F');
@@ -71,6 +73,8 @@ export class UI {
       <div class="gold"><small>Gold</small><span>0</span></div>
       <div class="combo"><b>0</b><span>hits</span></div>
       <div class="announce"><div class="n"></div><div class="t"></div><div class="l"></div></div>
+      <div class="card"><div class="k"></div><div class="n"></div><div class="e"></div><ul></ul><div class="tip"></div></div>
+      <div class="boss"><div class="name"></div><div class="bar hp"><i class="lag"></i><i></i></div><div class="bar poise"><i></i></div><div class="limbs"></div></div>
       <div class="caption"></div>
       <div class="vitals">
         <svg class="doll" viewBox="0 0 54 86" aria-label="Armour and limbs">
@@ -84,10 +88,11 @@ export class UI {
       </div>
       <div class="hint">${dl(CONTROLS)}<hr style="border:0;border-top:1px solid #4a443c;margin:6px 0">${dl(COMBOS)}</div>`;
     const q = (s: string) => this.hud.querySelector(s) as HTMLElement;
-    this.hp = q('.hp i:not(.lag)'); this.hpLag = q('.hp .lag'); this.st = q('.st i');
+    this.hp = q('.vitals .hp i:not(.lag)'); this.hpLag = q('.vitals .hp .lag'); this.st = q('.st i');
     this.wr = [...this.hud.querySelectorAll('.wrath .bar')] as HTMLElement[];
     this.doll = this.hud.querySelector('.doll')!; this.waveEl = q('.wave'); this.leftEl = q('.left'); this.goldEl = q('.gold span');
     this.target = q('.target'); this.tName = q('.target .name'); this.tHp = q('.target .bar i'); this.tPoise = q('.target .poise i');
+    this.card = q('.card'); this.bossEl = q('.boss');
     this.combo = q('.combo'); this.hint = q('.hint'); this.announce = q('.announce'); this.caption = q('.caption'); this.cine = q('.bars-cine'); this.kitEl = q('.kit');
     this.hud.append(this.layer, this.prompt);
   }
@@ -109,6 +114,7 @@ export class UI {
       case 'wave':
         if (e.phase === 'intro') {
           const w = WAVES[e.index];
+          if (w.boss) { this.introduce(w.boss, w.tale); this.announce.classList.remove('on'); break; }
           this.announce.querySelector('.n')!.textContent = `Wave ${e.index + 1} of ${WAVES.length}`;
           this.announce.querySelector('.t')!.textContent = w.title;
           this.announce.querySelector('.l')!.textContent = w.announce;
@@ -146,14 +152,15 @@ export class UI {
       n.setAttribute('stroke-dasharray', gone ? '3 2' : '');
     }
     this.waveEl.textContent = `Wave ${world.wave.index + 1} · ${WAVES[world.wave.index].title}`;
+    this.updateBoss(world);
     const left = world.remaining;
-    this.leftEl.textContent = world.wave.phase === 'fight' ? `${left} ${left === 1 ? 'peasant remains' : 'peasants remain'}` : '';
+    this.leftEl.textContent = world.wave.phase === 'fight' && !world.boss ? `${left} ${left === 1 ? 'peasant remains' : 'peasants remain'}` : '';
     this.goldEl.textContent = String(world.gold);
     this.combo.classList.toggle('on', k.combo >= 3);
     if (k.combo >= 3) this.combo.firstElementChild!.textContent = String(k.combo);
 
     const t = world.get(lock || k.softTarget);
-    const showT = !!t && t.state !== 'dead' && t.state !== 'gone';
+    const showT = !!t && !t.def.boss && t.state !== 'dead' && t.state !== 'gone';
     this.target.classList.toggle('on', showT);
     if (t && showT) {
       const label = t.elite ? '' : ` · ${FIGHTERS[t.def.id].label}`;
@@ -163,8 +170,11 @@ export class UI {
       this.tPoise.style.transform = `scaleX(${Math.max(0, t.poise / Math.max(1, t.maxPoise))})`;
     }
 
+    const staged = !!world.boss && world.wave.phase === 'intro' && world.wave.t < TUNING.boss.introTime - 0.7;
+    this.card.classList.toggle('on', staged && world.wave.t > 0.5);
+    if (staged) this.cine.classList.add('on');
     if ((this.announceT -= dt) <= 0) this.announce.classList.remove('on');
-    if ((this.captionT -= dt) <= 0) { this.caption.classList.remove('on'); this.cine.classList.remove('on'); }
+    if ((this.captionT -= dt) <= 0) { this.caption.classList.remove('on'); if (!staged) this.cine.classList.remove('on'); }
     if (this.save.settings.hints && world.wave.index === 0) { this.hintT -= dt; this.hint.classList.toggle('fade', this.hintT <= 0); } else this.hint.classList.add('fade');
 
     // Barks float above the speaker's head.
@@ -223,6 +233,24 @@ export class UI {
     if (this.debugOpen) this.debugEl.querySelector('.stat')!.textContent = `${this.fps.toFixed(0)} fps · tick ${world.tick} · ${world.fighters.length - 1} enemies · ${world.wave.phase}`;
   }
 
+  /** Fill the intro card: name, epithet, and a record he would rather you had not read. */
+  private introduce(id: string, tale: string): void {
+    const b = BOSSES[id].boss!, q = (s: string) => this.card.querySelector(s) as HTMLElement;
+    q('.k').textContent = tale; q('.n').textContent = b.title; q('.e').textContent = b.epithet; q('.tip').textContent = b.tip;
+    q('ul').innerHTML = b.record.map((r) => `<li>${r}</li>`).join('');
+  }
+  private updateBoss(world: World): void {
+    const b = world.boss, on = !!b && world.wave.phase !== 'intro' && b.state !== 'dead';
+    this.bossEl.classList.toggle('on', on);
+    if (!b || !on) return;
+    const def = b.def.boss!, e = this.bossEl, hp = `scaleX(${Math.max(0, b.hp / b.maxHp)})`;
+    e.querySelector('.name')!.innerHTML = `${def.title} <small>${def.epithet}</small>`;
+    for (const i of e.querySelectorAll<HTMLElement>('.hp i')) i.style.transform = hp;
+    e.querySelector<HTMLElement>('.poise i')!.style.transform = `scaleX(${Math.max(0, b.poise / b.maxPoise)})`;
+    const left = (['armL', 'armR', 'legL', 'legR'] as const).filter((l) => b.limbs[l].state === 'ok').length;
+    e.querySelector('.limbs')!.textContent = def.trick === 'stubborn' ? (left ? `Limbs remaining: ${left}` : 'Limbs remaining: none. Opinions: several.') : '';
+  }
+
   // ---------------------------------------------------------------- screens
 
   private show(cls: string, html: string): HTMLElement {
@@ -244,11 +272,14 @@ export class UI {
         ${cont ? `<button class="btn primary" id="cont">Continue from wave ${s.wave + 1}</button><button class="btn" id="go">Start again</button>` : `<button class="btn primary" id="go">Ride out</button>`}
         <button class="btn" id="set">Settings</button>
       </div>
+      <p class="kicker">Or settle it with one man</p>
+      <div class="btns">${BOSS_WAVES.map((b) => `<button class="btn small" data-duel="${b.wave}">${BOSSES[b.boss].boss!.title}</button>`).join('')}</div>
       ${dl(CONTROLS.slice(0, 9))}
       <p class="record">${s.bestWave ? `Furthest: wave ${s.bestWave} of ${WAVES.length} · Purse: ${s.gold} gold` : 'No deeds recorded. The chroniclers are waiting.'}</p>`);
     this.click('#go', () => this.on.start(0));
     this.click('#cont', () => this.on.start(s.wave));
     this.click('#set', () => this.on.settings());
+    for (const b of this.screen.querySelectorAll<HTMLElement>('[data-duel]')) b.addEventListener('click', () => this.on.start(+b.dataset.duel!, true));
   }
 
   cleared(world: World): void {
@@ -256,7 +287,7 @@ export class UI {
     const next = WAVES[sm.index + 1];
     this.show('dim', `<div class="panel">
       <p class="kicker">Wave ${sm.index + 1} survived</p><h3>${WAVES[sm.index].title}</h3>
-      <p class="sub" style="margin:0">${CLEAR_LINES[sm.index % CLEAR_LINES.length]}</p>
+      <p class="sub" style="margin:0">${BOSS_CLEAR[WAVES[sm.index].boss ?? ''] ?? CLEAR_LINES[sm.index % CLEAR_LINES.length]}</p>
       <ul class="tally">${sm.lines.map(([l, g]) => `<li><span>${l}</span><b>+${g}</b></li>`).join('')}
         <li><span>Slain ${sm.stats.kills} · Limbs taken ${sm.stats.severs} · Fled ${sm.stats.fled}</span><b></b></li></ul>
       <div class="btns" style="justify-content:center;margin:0"><button class="btn primary" id="next">Next: ${next.title}</button></div>
@@ -268,18 +299,18 @@ export class UI {
     this.show('dim', `<div><h2>Sir Bleedsalot has fallen</h2>
       <p class="sub" style="margin:0 auto 6px">${DEATH_LINES[(world.tick + world.wave.index) % DEATH_LINES.length]}</p>
       ${by ? `<p class="note" style="margin-bottom:20px">Struck down by ${by.name}, with a ${by.weapon?.name.toLowerCase() ?? 'bare hand'}.</p>` : ''}
-      <div class="btns" style="justify-content:center"><button class="btn primary" id="retry">Try wave ${world.wave.index + 1} again</button><button class="btn" id="quit">Retire to the title</button></div>
+      <div class="btns" style="justify-content:center"><button class="btn primary" id="retry">${world.boss ? `Face ${world.boss.def.boss!.title} again` : `Try wave ${world.wave.index + 1} again`}</button><button class="btn" id="quit">Retire to the title</button></div>
       <p class="note">Nothing you have earned is lost. Your kit is as it was when the wave began.</p></div>`);
     this.click('#retry', () => this.on.retry());
     this.click('#quit', () => this.on.quit());
   }
   victory(world: World): void {
-    const sm = world.summary!;
-    this.show('dim', `<div class="panel"><p class="kicker">Tale the First, concluded</p><h3>The Turnip Rebellion</h3>
-      <p class="sub" style="margin:0">${VICTORY_LINE}</p>
+    const sm = world.summary!, boss = world.duel ? WAVES[sm.index].boss : undefined;
+    this.show('dim', `<div class="panel"><p class="kicker">${boss ? 'Duel won' : 'The tales so far, concluded'}</p><h3>${boss ? BOSSES[boss].boss!.title : 'Three Knights Down'}</h3>
+      <p class="sub" style="margin:0">${boss ? BOSS_CLEAR[boss] : VICTORY_LINE}</p>
       <ul class="tally">${sm.lines.map(([l, g]) => `<li><span>${l}</span><b>+${g}</b></li>`).join('')}<li><span>Purse</span><b>${world.gold}</b></li></ul>
       <div class="btns" style="justify-content:center;margin:0"><button class="btn primary" id="quit">Return to the title</button></div>
-      <p class="note">Sir Vival and the armoury arrive in later milestones.</p></div>`);
+      </div>`);
     this.click('#quit', () => this.on.quit());
   }
 
@@ -310,10 +341,11 @@ export class UI {
 
   private buildDebug(): void {
     const types = ['mob', 'farmhand', 'woodcutter'];
+    const bosses = Object.keys(BOSSES);
     this.debugEl.innerHTML = `<b>Debug</b> <span class="stat"></span>
       <div>Skip to wave</div><div class="g">${WAVES.map((_, i) => `<button data-c="wave" data-a="${i}">${i + 1}</button>`).join('')}</div>
       <div>Toggles</div><div class="g">${['invincible', 'hitboxes', 'scores', 'autoplay'].map((f) => `<button data-f="${f}">${f}</button>`).join('')}</div>
-      <div>Spawn</div><div class="g">${types.map((t) => `<button data-c="spawn" data-a="${t}">${t}</button><button data-c="spawn10" data-a="${t}">x10</button>`).join('')}<button data-c="elite">foreman</button><button data-c="crowd">crowd of 40</button></div>
+      <div>Spawn</div><div class="g">${types.map((t) => `<button data-c="spawn" data-a="${t}">${t}</button><button data-c="spawn10" data-a="${t}">x10</button>`).join('')}<button data-c="elite">foreman</button>${bosses.map((b) => `<button data-c="spawn" data-a="${b}">${BOSSES[b].boss!.title}</button>`).join('')}<button data-c="crowd">crowd of 40</button></div>
       <div>Other</div><div class="g"><button data-c="gold">+100 gold</button><button data-c="wrath">fill Wrath</button><button data-c="kit">swap mail / plate</button><button data-c="clear">clear corpses</button></div>`;
     this.debugEl.addEventListener('click', (ev) => {
       const b = (ev.target as HTMLElement).closest('button'); if (!b) return;

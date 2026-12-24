@@ -25,7 +25,7 @@ const DROP = {
   'ArmingSword.glb': /_Worn$/,
 };
 
-for (const file of ['knight.glb', 'peasants.glb', 'peasants_lod1.glb', 'farm_tools.glb', 'ArmingSword.glb', 'HeaterShield.glb', 'animations.glb']) {
+for (const file of ['knight.glb', 'peasants.glb', 'peasants_lod1.glb', 'farm_tools.glb', 'ArmingSword.glb', 'HeaterShield.glb', 'animations.glb', 'bosses.glb', 'Estoc.glb', 'Haunch.glb', 'VivalShield.glb', 'WarHammer.glb', 'RondelDagger.glb']) {
   const doc = await io.read(path.join(src, file));
   const drop = DROP[file];
   if (drop) for (const n of doc.getRoot().listNodes()) if (drop.test(n.getName())) n.dispose();
