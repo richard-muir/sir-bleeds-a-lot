@@ -67,6 +67,8 @@ src/
     assets.ts     loads the model library (GLB) and its data
     folk.ts       who wears what: rolls a peasant from a seed; the knight's kits
     figure.ts     merges one person's garments into a few skinned meshes; cuts limbs and armour away
+    arena.ts      light, sky and fog; puts the battlefield together from scenery/
+    scenery/      kit (building parts), textures, ground, square, village, weather
     materials.ts  blood and mud on every surface
     clips.ts      animation clips, sampled and blended
     rig.ts        turns a fighter's sim state into a pose, clip by clip
@@ -103,6 +105,8 @@ It writes `public/models/` (about 21 MB in, 11 MB out). Positions stay full prec
 
 **A wave.** Add a `WaveDef` to `src/data/waves.ts`: title, announcer line, groups of peasants, how many may attack at once, and how fast they arrive.
 
+**Scenery.** `src/render/scenery/square.ts` holds what is inside the palisade, `village.ts` what is beyond it. Add pieces with the `Kit` helpers (`beam`, `log`, `box`, `slab`, `rock`); every piece of one material is merged into one mesh, so more pieces do not mean more draw calls. Anything solid that fighters could walk into also needs an entry in `World.obstacles` and `CAM_BLOCKERS` (`src/render/renderer.ts`); `tests/scenery.test.ts` fails if something tall stands in open ground.
+
 **Jokes.** Names, barks, death lines and finisher captions are all in `src/data/text.ts` and `src/data/moves.ts`.
 
 **A boss knight** (Milestone 3). Bosses will be `FighterDef`s with a kit from `KITS` and the knight's moveset, driven by an AI that outputs Commands. The elite "foreman" on wave 5 already exercises the poise bar and the non-lethal finisher path that bosses need.
@@ -121,6 +125,8 @@ Calls made where the brief was silent or contradicted itself.
 
 - **Milestone 1 scope follows section 5, not the shorter list in section 10.** Dodge, parry and riposte, the full combo table, shield bash, the Wrath meter with the shield-charge special, finishers, input buffering, cancel windows, hit-stop and basic morale are all in, because they are what makes the moveset feel right. Bloodrage is not; it is the first thing to build in Milestone 2.
 - **Five waves, the fifth led by an elite foreman** standing in for Sir Vival, who arrives with the boss system in Milestone 3.
+- **Surfaces are painted by the graphics card at start-up.** Mud, cobbles, timber, stone, plaster, thatch and shingles are small shaders in `src/render/scenery/textures.ts`, so the battlefield adds nothing to the download. Rain, smoke, flames, sparks, ash and crows are also moved entirely on the graphics card.
+- **Four fire lights, shared.** They move to whichever fires are nearest the camera, so more fires can burn without more lights.
 - **WebGL 2 renderer for now.** Three's WebGPU renderer needs a different material and post-processing stack. It is deferred to Milestone 4 so it does not hold up combat feel.
 - **Characters come from Blender.** The knight, peasants, tools and 50 animation clips were modelled for this game in Blender and share one 31-bone skeleton. They replace the earlier characters that were sculpted in code. Each person is assembled from separate garments and merged into a few meshes when they spawn, so a crowd stays affordable; peasants further off use a lighter version. No third-party art, audio or model assets are used, so there are no asset licences to list. Fonts are Pirata One and IM Fell English (SIL Open Font Licence), bundled through Fontsource.
 - **The simulation leads, the animation follows.** Clips are stretched so that wind-up, blow and recovery match `src/data/moves.ts`. Hits never depend on the animation.
@@ -153,7 +159,7 @@ Calls made where the brief was silent or contradicted itself.
 - Arena, weather, fires, gore (sprays, pooling decals, severed limbs with physics, blood building up on clothes and armour), gore level setting.
 - HUD with paper doll, off-screen threat markers, target plate, combo counter; title, pause and settings screens; saving.
 - Blender characters: knight in mail or plate, five peasant bodies with mixed clothes, heads and tools, authored animation, limbs and armour that come off.
-- Debug panel and 21 unit tests.
+- Debug panel and 25 unit tests.
 
 **Rough**
 
@@ -161,9 +167,8 @@ Calls made where the brief was silent or contradicted itself.
 - Sound is still synthesised placeholder. Cloth has no motion of its own.
 - Ragdolls do not collide with other corpses (only with the ground, the square's furniture and loose limbs), so bodies can overlap in a pile.
 - The knight has no roll animation for a light kit; no light kit exists yet, so nothing uses it.
-- The frame rate on a real graphics card has not been measured. Busy waves draw about 300 to 400 calls and up to 750,000 triangles, shadows included. If it is slow, choose Low quality in Settings and reload.
+- The frame rate on a real graphics card has not been measured. With 30 peasants on screen it draws about 230 to 350 calls and up to 1.2 million triangles, shadows included; the scenery is about 136,000 of those, plus the shadows of the square. If it is slow, choose Low quality in Settings and reload.
 - The models add 11 MB to the first load.
-- The arena is still built in code and looks plainer than the people in it.
 - Rapier is the largest piece of code (1.7 MB gzipped). It now loads after the title screen; until it arrives, severed limbs vanish instead of flying and corpses fall by animation.
 
 **Suggested balance tweaks to try first**
