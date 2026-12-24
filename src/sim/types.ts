@@ -142,7 +142,8 @@ export interface FighterDef {
   gold?: number;
   cooldown?: [number, number];
   charges?: boolean;
-  scale?: number;
+  /** Which bodies this type may have (renderer only). */
+  builds?: string[];
   /** Visual key for the renderer. */
   look: string;
 }

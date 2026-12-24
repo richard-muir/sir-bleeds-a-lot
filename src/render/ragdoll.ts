@@ -1,10 +1,10 @@
 import type * as RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Limb } from '../sim/types';
+import { library } from './assets';
 
 // A ragdoll for a dead fighter. It is cosmetic: it lives in the gore system's physics world and
-// never touches the deterministic sim. Each body's frame is its bone's world frame at the moment
-// of death, so the corpse starts exactly in the pose the animation left it in.
+// never touches the deterministic sim. Bodies start exactly where the animation left the bones.
 //
 // Only rotations are copied back to the bones (plus the pelvis position). Bones keep their rest
 // offsets, so the figure can never visibly come apart at a joint, whatever the solver does.
@@ -15,72 +15,76 @@ export const GROUP_DEBRIS = (0x2 << 16) | 0x7;
 /** Ragdoll parts hit the ground and loose debris, never each other: no self-collision explosions. */
 export const GROUP_RAGDOLL = (0x4 << 16) | 0x3;
 
-export interface RagdollBones {
-  root: THREE.Object3D; body: THREE.Bone; hips: THREE.Bone; spine: THREE.Bone; chest: THREE.Bone; head: THREE.Bone;
-  upperL: THREE.Bone; foreL: THREE.Bone; upperR: THREE.Bone; foreR: THREE.Bone;
-  thighL: THREE.Bone; shinL: THREE.Bone; thighR: THREE.Bone; shinR: THREE.Bone;
-  skirtL: THREE.Bone; skirtR: THREE.Bone;
-}
-
 type Key = 'pelvis' | 'torso' | 'head' | 'upperL' | 'foreL' | 'upperR' | 'foreR' | 'thighL' | 'shinL' | 'thighR' | 'shinR';
+interface Part { key: Key; bone: string; parent: Key | null; limb: Limb | null; end?: string; r: number; box?: [number, number, number] }
+const PARTS: Part[] = [
+  { key: 'pelvis', bone: 'Hips', parent: null, limb: null, r: 0, box: [0.15, 0.1, 0.11] },
+  { key: 'torso', bone: 'Spine2', parent: 'pelvis', limb: null, r: 0, box: [0.17, 0.17, 0.115] },
+  { key: 'head', bone: 'Head', parent: 'torso', limb: 'head', r: 0.115 },
+  { key: 'upperL', bone: 'LeftArm', parent: 'torso', limb: 'armL', end: 'LeftForeArm', r: 0.05 },
+  { key: 'foreL', bone: 'LeftForeArm', parent: 'upperL', limb: 'armL', end: 'LeftFingers1', r: 0.045 },
+  { key: 'upperR', bone: 'RightArm', parent: 'torso', limb: 'armR', end: 'RightForeArm', r: 0.05 },
+  { key: 'foreR', bone: 'RightForeArm', parent: 'upperR', limb: 'armR', end: 'RightFingers1', r: 0.045 },
+  { key: 'thighL', bone: 'LeftUpLeg', parent: 'pelvis', limb: 'legL', end: 'LeftLeg', r: 0.075 },
+  { key: 'shinL', bone: 'LeftLeg', parent: 'thighL', limb: 'legL', end: 'LeftFoot', r: 0.055 },
+  { key: 'thighR', bone: 'RightUpLeg', parent: 'pelvis', limb: 'legR', end: 'RightLeg', r: 0.075 },
+  { key: 'shinR', bone: 'RightLeg', parent: 'thighR', limb: 'legR', end: 'RightFoot', r: 0.055 },
+];
+const UP = new THREE.Vector3(0, 1, 0);
 
+/**
+ * Bones point every which way, so each body uses a tidier frame: the turn from the rest pose. In it the
+ * axes are the character's own (X left, Y up, Z forward) and everything can be measured from the rest
+ * pose. A bone's world rotation is its body's rotation times the bone's rest rotation.
+ */
 export class Ragdoll {
   age = 0;
   frozen = false;
   private bodies = new Map<Key, RAPIER.RigidBody>();
   private joints: RAPIER.ImpulseJoint[] = [];
   private q = new Map<Key, THREE.Quaternion>();
-  private m = new THREE.Matrix4(); private inv = new THREE.Matrix4();
-  private v3 = new THREE.Vector3(); private s3 = new THREE.Vector3();
-  private qa = new THREE.Quaternion(); private qb = new THREE.Quaternion();
+  private restQ: THREE.Quaternion[];
 
-  constructor(private R: RapierNS, private world: RAPIER.World, private b: RagdollBones, scale: number, headScale: number, gone: Set<Limb>, vel: THREE.Vector3, push: THREE.Vector3) {
-    const s = scale;
-    b.root.updateMatrixWorld(true);
+  constructor(private R: RapierNS, private world: RAPIER.World, private root: THREE.Object3D, private bones: Record<string, THREE.Bone>, rest: THREE.Vector3[], scale: number, gone: Set<Limb>, vel: THREE.Vector3, push: THREE.Vector3) {
+    const L = library(), at = (n: string) => rest[L.index[n]];
+    this.restQ = L.restWorldQ;
+    root.updateMatrixWorld(true);
     const C = R.ColliderDesc;
-    const cap = (half: number, r: number, y: number) => C.capsule(half * s, r * s).setTranslation(0, y * s, 0);
-    const defs: [Key, THREE.Bone, Key | null, () => RAPIER.ColliderDesc[], THREE.Vector3, THREE.Vector3, Limb | null][] = [
-      ['pelvis', b.hips, null, () => [C.cuboid(0.16 * s, 0.1 * s, 0.11 * s).setTranslation(0, 0.04 * s, 0)], new THREE.Vector3(), new THREE.Vector3(), null],
-      ['torso', b.chest, 'pelvis', () => [C.cuboid(0.17 * s, 0.19 * s, 0.115 * s).setTranslation(0, -0.16 * s, 0)], b.spine.position.clone(), b.chest.position.clone().negate(), null],
-      ['head', b.head, 'torso', () => [C.ball(0.115 * headScale * s).setTranslation(0, 0.13 * headScale * s, 0.01 * s)], b.head.position.clone(), new THREE.Vector3(), 'head'],
-      ['upperL', b.upperL, 'torso', () => [cap(0.1, 0.055, -0.15)], b.upperL.position.clone(), new THREE.Vector3(), 'armL'],
-      ['foreL', b.foreL, 'upperL', () => [cap(0.11, 0.05, -0.17)], b.foreL.position.clone(), new THREE.Vector3(), 'armL'],
-      ['upperR', b.upperR, 'torso', () => [cap(0.1, 0.055, -0.15)], b.upperR.position.clone(), new THREE.Vector3(), 'armR'],
-      ['foreR', b.foreR, 'upperR', () => [cap(0.11, 0.05, -0.17)], b.foreR.position.clone(), new THREE.Vector3(), 'armR'],
-      ['thighL', b.thighL, 'pelvis', () => [cap(0.15, 0.075, -0.225)], b.thighL.position.clone(), new THREE.Vector3(), 'legL'],
-      ['shinL', b.shinL, 'thighL', () => [cap(0.17, 0.055, -0.24), C.cuboid(0.045 * s, 0.035 * s, 0.1 * s).setTranslation(0, -0.455 * s, 0.05 * s)], b.shinL.position.clone(), new THREE.Vector3(), 'legL'],
-      ['thighR', b.thighR, 'pelvis', () => [cap(0.15, 0.075, -0.225)], b.thighR.position.clone(), new THREE.Vector3(), 'legR'],
-      ['shinR', b.shinR, 'thighR', () => [cap(0.17, 0.055, -0.24), C.cuboid(0.045 * s, 0.035 * s, 0.1 * s).setTranslation(0, -0.455 * s, 0.05 * s)], b.shinR.position.clone(), new THREE.Vector3(), 'legR'],
-    ];
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scl = new THREE.Vector3();
-    for (const [key, bone, parent, colliders, anchorParent, anchorChild, limb] of defs) {
-      if (limb && gone.has(limb)) continue;
-      if (parent && !this.bodies.has(parent)) continue;
-      bone.matrixWorld.decompose(pos, rot, scl);
+    for (const p of PARTS) {
+      if ((p.limb && gone.has(p.limb)) || (p.parent && !this.bodies.has(p.parent))) continue;
+      const origin = at(p.bone), local = (v: THREE.Vector3) => v.clone().sub(origin).multiplyScalar(scale);
+      bones[p.bone].matrixWorld.decompose(pos, rot, scl);
+      rot.multiply(this.restQ[L.index[p.bone]].clone().invert());
       // Blows land on the upper body; the legs mostly just go.
-      const k = key === 'torso' || key === 'head' ? 1 : key.startsWith('upper') || key.startsWith('fore') ? 0.75 : key === 'pelvis' ? 0.6 : 0.35;
+      const k = p.key === 'torso' || p.key === 'head' ? 1 : p.limb?.startsWith('arm') ? 0.75 : p.key === 'pelvis' ? 0.6 : 0.35;
       const body = world.createRigidBody(R.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, Math.max(pos.y, 0.06), pos.z)
         .setRotation({ x: rot.x, y: rot.y, z: rot.z, w: rot.w })
         .setLinvel(vel.x + push.x * k, vel.y + push.y * k, vel.z + push.z * k)
-        .setAngvel(key === 'torso' ? { x: push.z * 1.4, y: (Math.random() - 0.5) * 2, z: -push.x * 1.4 } : { x: 0, y: 0, z: 0 })
-        .setLinearDamping(0.35).setAngularDamping(key === 'head' ? 5 : 2.4));
-      for (const c of colliders()) world.createCollider(c.setDensity(900).setFriction(0.95).setRestitution(0.04).setCollisionGroups(GROUP_RAGDOLL), body);
-      this.bodies.set(key, body);
-      this.q.set(key, new THREE.Quaternion());
-      if (parent) {
-        const pb = this.bodies.get(parent)!;
-        const a1 = anchorParent.multiplyScalar(s), a2 = anchorChild.multiplyScalar(s);
-        const knee = key === 'shinL' || key === 'shinR';
-        const data = knee ? R.JointData.revolute(a1, a2, { x: 1, y: 0, z: 0 }) : R.JointData.spherical(a1, a2);
-        const j = world.createImpulseJoint(data, pb, body, true);
+        .setAngvel(p.key === 'torso' ? { x: push.z * 1.4, y: (Math.random() - 0.5) * 2, z: -push.x * 1.4 } : { x: 0, y: 0, z: 0 })
+        .setLinearDamping(0.35).setAngularDamping(p.key === 'head' ? 5 : 2.4));
+      const shapes: RAPIER.ColliderDesc[] = [];
+      if (p.box) shapes.push(C.cuboid(p.box[0] * scale, p.box[1] * scale, p.box[2] * scale).setTranslation(0, 0.05 * scale, 0));
+      else if (p.end) {
+        const e = local(at(p.end)), len = e.length(), turn = new THREE.Quaternion().setFromUnitVectors(UP, e.clone().normalize());
+        shapes.push(C.capsule(Math.max(0.01, len / 2 - p.r * scale), p.r * scale).setTranslation(e.x / 2, e.y / 2, e.z / 2).setRotation({ x: turn.x, y: turn.y, z: turn.z, w: turn.w }));
+        if (p.key.startsWith('shin')) shapes.push(C.cuboid(0.045 * scale, 0.035 * scale, 0.1 * scale).setTranslation(e.x, e.y - 0.045 * scale, e.z + 0.06 * scale));
+      } else shapes.push(C.ball(p.r * scale).setTranslation(0, 0.12 * scale, 0.01 * scale));
+      for (const c of shapes) world.createCollider(c.setDensity(900).setFriction(0.95).setRestitution(0.04).setCollisionGroups(GROUP_RAGDOLL), body);
+      this.bodies.set(p.key, body);
+      this.q.set(p.key, new THREE.Quaternion());
+      if (p.parent) {
+        // The waist hinges below the chest bone; every other joint is at the child bone itself.
+        const joint = p.key === 'torso' ? at('Spine1') : origin;
+        const a1 = joint.clone().sub(at(PARTS.find((x) => x.key === p.parent)!.bone)).multiplyScalar(scale), a2 = local(joint);
+        const knee = p.key.startsWith('shin');
+        const j = world.createImpulseJoint(knee ? R.JointData.revolute(a1, a2, { x: 1, y: 0, z: 0 }) : R.JointData.spherical(a1, a2), this.bodies.get(p.parent)!, body, true);
         j.setContactsEnabled(false);
         if (knee) (j as RAPIER.RevoluteImpulseJoint).setLimits(0, 2.5);
         this.joints.push(j);
       }
     }
-    // From here the pelvis drives the hips directly from the root.
-    b.body.position.set(0, 0, 0); b.body.quaternion.identity();
   }
 
   get sleeping(): boolean {
@@ -91,24 +95,21 @@ export class Ragdoll {
   /** Copy the physics pose onto the bones. */
   apply(): void {
     if (this.frozen || !this.bodies.size) return;
+    const L = library(), rootQ = this.root.getWorldQuaternion(new THREE.Quaternion());
     for (const [k, body] of this.bodies) { const r = body.rotation(); this.q.get(k)!.set(r.x, r.y, r.z, r.w); }
-    const b = this.b, Q = (k: Key) => this.q.get(k);
-    const pelvis = this.bodies.get('pelvis')!, t = pelvis.translation(), qp = Q('pelvis')!;
-    b.root.updateMatrixWorld();
-    b.root.matrixWorld.decompose(this.v3, this.qa, this.s3);
-    this.m.compose(new THREE.Vector3(t.x, t.y, t.z), qp, this.s3);
-    this.inv.copy(b.root.matrixWorld).invert().multiply(this.m);
-    this.inv.decompose(b.hips.position, b.hips.quaternion, b.hips.scale);
-    const local = (bone: THREE.Bone, parent: Key, child: Key) => { const p = Q(parent), c = Q(child); if (p && c) bone.quaternion.copy(this.qb.copy(p).invert().multiply(c)); };
-    local(b.spine, 'pelvis', 'torso');
-    b.chest.quaternion.identity();
-    local(b.head, 'torso', 'head');
-    local(b.upperL, 'torso', 'upperL'); local(b.foreL, 'upperL', 'foreL');
-    local(b.upperR, 'torso', 'upperR'); local(b.foreR, 'upperR', 'foreR');
-    local(b.thighL, 'pelvis', 'thighL'); local(b.shinL, 'thighL', 'shinL');
-    local(b.thighR, 'pelvis', 'thighR'); local(b.shinR, 'thighR', 'shinR');
-    b.skirtL.quaternion.identity().slerp(b.thighL.quaternion, 0.6);
-    b.skirtR.quaternion.identity().slerp(b.thighR.quaternion, 0.6);
+    const t = this.bodies.get('pelvis')!.translation();
+    this.root.updateWorldMatrix(true, false);
+    this.bones.Hips.position.copy(this.root.worldToLocal(new THREE.Vector3(t.x, t.y, t.z)));
+    // Bones are listed parents first, so world rotations can be carried down the chain.
+    const pelvis = this.q.get('pelvis')!, torso = this.q.get('torso')!, head = this.q.get('head');
+    const drive = new Map<string, THREE.Quaternion>(PARTS.filter((p) => this.q.has(p.key)).map((p) => [p.bone, this.q.get(p.key)!]));
+    drive.set('Spine', pelvis.clone().slerp(torso, 0.33)).set('Spine1', pelvis.clone().slerp(torso, 0.67));
+    if (head) drive.set('Neck', torso.clone().slerp(head, 0.45));
+    const world: THREE.Quaternion[] = [], inv = new THREE.Quaternion();
+    L.bones.forEach((n, i) => {
+      const b = this.bones[n], pq = L.parent[i] < 0 ? rootQ : world[L.parent[i]], d = drive.get(n);
+      if (d) { world[i] = d.clone().multiply(this.restQ[i]); b.quaternion.copy(inv.copy(pq).invert().multiply(world[i])); } else world[i] = pq.clone().multiply(b.quaternion);
+    });
   }
 
   /** Stop simulating and keep the last pose: the body has settled into the mud. */

@@ -63,11 +63,20 @@ src/
     waves.ts      deterministic wave generation
   data/     Everything tunable: moves, gear, peasants, waves, names, barks, tuning numbers
   input/    Devices -> actions -> Command. The only place keys and buttons are read
-  render/   Scene, procedural characters, camera, gore, post-processing
+  render/   Scene, camera, gore, post-processing, and the characters:
+    assets.ts     loads the model library (GLB) and its data
+    folk.ts       who wears what: rolls a peasant from a seed; the knight's kits
+    figure.ts     merges one person's garments into a few skinned meshes; cuts limbs and armour away
+    materials.ts  blood and mud on every surface
+    clips.ts      animation clips, sampled and blended
+    rig.ts        turns a fighter's sim state into a pose, clip by clip
+    ragdoll.ts    falling bodies
   ui/       DOM overlay: title, HUD, barks, panels, debug
   audio/    Web Audio effects and placeholder music
   save/     localStorage
-tests/      Vitest unit tests for the sim
+tests/      Vitest unit tests for the sim, and checks that the data only names models that exist
+scripts/    build-assets.mjs: packs the raw Blender exports into public/models/
+public/models/  The packed models and animations the game loads
 public/music/   Drop-in folder for real music tracks
 ```
 
@@ -75,14 +84,22 @@ Every fighter, player or peasant, is driven by a `Command` (`src/sim/types.ts`):
 
 ## How to add things
 
-**A weapon.** Add an entry to `WEAPONS` in `src/data/gear.ts` (damage, type, reach, weight, `model`). If it needs a new look, add a builder to `src/render/models/weapons.ts`. Give it to a peasant by listing its id in that peasant's `weapons`.
+**A weapon.** Add an entry to `WEAPONS` in `src/data/gear.ts` (damage, type, reach, weight, `model`). `model` is the name of a node in `public/models/farm_tools.glb` (or `ArmingSword` / `HeaterShield`, which have files of their own); a new look means adding it to the Blender export and running the asset script below. Give it to a peasant by listing its id in that peasant's `weapons`.
 
 **A peasant type.**
-1. Add a `FighterDef` to `src/data/peasants.ts` (health, speed, morale, token cost, preferred range, `moveset`, `weapons`, `look`).
-2. If it attacks differently, add a moveset to `src/data/moves.ts`. Each move names an `anim`; add that animation to `ANIMS` in `src/render/rig.ts` if it is new.
-3. If it looks different, add a branch to `randomBody` / `randomHead` in `src/render/models/`.
+1. Add a `FighterDef` to `src/data/peasants.ts` (health, speed, morale, token cost, preferred range, `moveset`, `weapons`, `look`, and `builds` to limit which of the five bodies it can have).
+2. If it attacks differently, add a moveset to `src/data/moves.ts`. The clip each attack plays is chosen in `src/render/rig.ts` (`MOVE_CLIP` for the knight, `TOOL_ATTACK` for peasants). Clips are retimed so that the blow lands on the sim's active frames, so tuning a move never needs new animation.
+3. If it looks different, change what `rollPerson` in `src/render/folk.ts` can pick for that `look`.
 4. If it behaves differently (not just circle, wait for a token, attack), add the behaviour to `think` in `src/sim/ai.ts`.
 5. Put it in a wave in `src/data/waves.ts`.
+
+**New or changed models.** Export them from Blender as before, then run
+
+```bash
+node scripts/build-assets.mjs <folder with the raw GLB and JSON exports>
+```
+
+It writes `public/models/` (about 21 MB in, 11 MB out). Positions stay full precision on purpose: garments are fitted to bodies through each body's own bind pose, which quantised positions would break.
 
 **A wave.** Add a `WaveDef` to `src/data/waves.ts`: title, announcer line, groups of peasants, how many may attack at once, and how fast they arrive.
 
@@ -105,7 +122,10 @@ Calls made where the brief was silent or contradicted itself.
 - **Milestone 1 scope follows section 5, not the shorter list in section 10.** Dodge, parry and riposte, the full combo table, shield bash, the Wrath meter with the shield-charge special, finishers, input buffering, cancel windows, hit-stop and basic morale are all in, because they are what makes the moveset feel right. Bloodrage is not; it is the first thing to build in Milestone 2.
 - **Five waves, the fifth led by an elite foreman** standing in for Sir Vival, who arrives with the boss system in Milestone 3.
 - **WebGL 2 renderer for now.** Three's WebGPU renderer needs a different material and post-processing stack. It is deferred to Milestone 4 so it does not hold up combat feel.
-- **Characters are sculpted in code.** `src/render/models/` holds a small modelling toolkit (`geo.ts`: lofted sections, swept tubes, displaced spheres, painted vertex colour) and the models built with it: the knight in two harnesses (`knight.ts`), peasant bodies and clothes (`peasants.ts`), faces, hair and hats (`heads.ts`), weapons and shield (`weapons.ts`). `src/render/skin.ts` bakes each figure into a few skinned meshes on one 19-bone skeleton: cloth and mail near a joint are weighted to both bones so sleeves, hose and hauberks bend, while plate stays rigid. Materials are three shared families (cloth/skin, mail, plate), each with four blood levels. Peasants mix body and head variants so a mob rarely repeats. Animation is procedural (`rig.ts`): arm IK driven by hand targets, FK legs whose stride is locked to ground speed and follows the direction of travel, springs for weight, hit flinches and head tracking. Deaths are Rapier ragdolls (`ragdoll.ts`) started from the pose at the moment of death and pushed along the killing blow. No third-party art, audio or model assets are used, so there are no asset licences to list yet. Fonts are Pirata One and IM Fell English (SIL Open Font Licence), bundled through Fontsource.
+- **Characters come from Blender.** The knight, peasants, tools and 50 animation clips were modelled for this game in Blender and share one 31-bone skeleton. They replace the earlier characters that were sculpted in code. Each person is assembled from separate garments and merged into a few meshes when they spawn, so a crowd stays affordable; peasants further off use a lighter version. No third-party art, audio or model assets are used, so there are no asset licences to list. Fonts are Pirata One and IM Fell English (SIL Open Font Licence), bundled through Fontsource.
+- **The simulation leads, the animation follows.** Clips are stretched so that wind-up, blow and recovery match `src/data/moves.ts`. Hits never depend on the animation.
+- **Lost limbs and broken armour are the real pieces.** The limb that is cut off is the same mesh, with whatever sleeve or plate was on it, and the wound is a modelled stump. Broken armour shows the clothing under it. Deaths are Rapier ragdolls started from the pose at the moment of death.
+- **If the browser refuses to capture the mouse** (some embedded pages do), the camera follows ordinary mouse movement instead.
 - **Model gallery.** Add `?gallery=all` to the URL (or `knight`, `plate`, `mob`, `farmhand`, `woodcutter`, `foreman`) to inspect models without a fight. Options: `rot` (degrees), `dist`, `h` (look height), `n`, `blood` (0 to 1), `break` (armour piece ids), `spin=1`, `kill=1` (drop everyone as ragdolls), `sever=armR,legL` (with `kill`).
 - **Rapier drives only cosmetic physics** (severed limbs, heads, dropped weapons, ragdolls). Hits use the sim's own deterministic arc-and-reach test on a 2D plane, so the same commands always give the same fight, which future PvP needs.
 - **Hit-stop lives in the simulation** (as frozen ticks) so it stays deterministic.
@@ -132,15 +152,19 @@ Calls made where the brief was silent or contradicted itself.
 - Five data-driven waves, rewards summary, retry on death with the kit from the wave start.
 - Arena, weather, fires, gore (sprays, pooling decals, severed limbs with physics, blood building up on clothes and armour), gore level setting.
 - HUD with paper doll, off-screen threat markers, target plate, combo counter; title, pause and settings screens; saving.
-- Debug panel and 17 unit tests.
+- Blender characters: knight in mail or plate, five peasant bodies with mixed clothes, heads and tools, authored animation, limbs and armour that come off.
+- Debug panel and 21 unit tests.
 
 **Rough**
 
-- Feel has only been checked by automated runs and screenshots in a headless browser. Nobody has played it with a mouse yet. The targeting acceptance test (9 in 10 intended hits in a crowd of 20+) and the frame-rate target need a human on real hardware.
-- Sound is still synthesised placeholder. Animation is procedural, not motion capture: it moves with weight but has no authored follow-through or secondary motion on cloth.
+- Feel has only been checked by automated runs and screenshots in a headless browser. That includes real key and mouse input, dying and retrying, and finishing wave 5, but no person has played this version yet. The targeting acceptance test (9 in 10 intended hits in a crowd of 20+) and the frame-rate target need a human on real hardware.
+- Sound is still synthesised placeholder. Cloth has no motion of its own.
 - Ragdolls do not collide with other corpses (only with the ground, the square's furniture and loose limbs), so bodies can overlap in a pile.
 - The knight has no roll animation for a light kit; no light kit exists yet, so nothing uses it.
-- Rapier is most of the download (1.7 MB gzipped). It now loads after the title screen; until it arrives, severed limbs vanish instead of flying and corpses fall by animation.
+- The frame rate on a real graphics card has not been measured. Busy waves draw about 300 to 400 calls and up to 750,000 triangles, shadows included. If it is slow, choose Low quality in Settings and reload.
+- The models add 11 MB to the first load.
+- The arena is still built in code and looks plainer than the people in it.
+- Rapier is the largest piece of code (1.7 MB gzipped). It now loads after the title screen; until it arrives, severed limbs vanish instead of flying and corpses fall by animation.
 
 **Suggested balance tweaks to try first**
 
@@ -148,3 +172,4 @@ Calls made where the brief was silent or contradicted itself.
 - Woodcutter charge damage is the main threat to a mail kit; if wave 3 spikes, lower `fellingAxe.damage` from 22 to 19.
 - Morale shocks may empty wave 1 too quickly after a couple of dismemberments; lower `ai.moraleSever` from 0.4 to 0.3 if peasants flee too readily.
 - Wrath gain may be fast enough for a shield charge every few seconds in big waves; lower `wrath.hit` from 4 to 3.
+- Blood builds up on an attacker at 0.025 per hit (`src/sim/world.ts`), lowered from 0.04 because the surcoat was solid red by wave 2.

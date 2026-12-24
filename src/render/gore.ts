@@ -41,7 +41,7 @@ export class Gore {
 
   constructor(private scene: THREE.Scene) {
     const dm = new THREE.MeshStandardMaterial({ color: 0x6a0407, roughness: 0.25, metalness: 0 });
-    this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 5, 4), dm, MAX_DROPS);
+    this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.02, 5, 4), dm, MAX_DROPS);
     this.drops.frustumCulled = false; this.drops.count = MAX_DROPS;
     const pm = new THREE.MeshStandardMaterial({ color: 0x420305, roughness: 0.2, alphaMap: splatTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
     this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), pm, MAX_DECALS);
@@ -101,7 +101,8 @@ export class Gore {
 
   /**
    * Hand a severed piece (limb group, head, dropped weapon) to physics. `obj` keeps its world pose;
-   * `len` is the piece's length hanging below its origin, used for the collider.
+   * `len` is the piece's length below its origin (negative: it stands up from its origin), used for
+   * the collider.
    */
   fling(obj: THREE.Object3D, len: number, radius: number, vel: THREE.Vector3, bleed = 0): void {
     const R = this.R;
@@ -121,8 +122,8 @@ export class Gore {
       R.RigidBodyDesc.dynamic().setTranslation(centre.x, Math.max(radius + 0.02, centre.y), centre.z).setRotation(quat)
         .setLinvel(vel.x, vel.y, vel.z).setAngvel({ x: (Math.random() - 0.5) * 14, y: (Math.random() - 0.5) * 8, z: (Math.random() - 0.5) * 14 })
         .setLinearDamping(0.3).setAngularDamping(1.2));
-    const half = Math.max(0.01, (len * scl.y) / 2 - radius);
-    const col = len > radius * 2.5 ? R.ColliderDesc.capsule(half, radius) : R.ColliderDesc.ball(radius);
+    const size = Math.abs(len) * scl.y, half = Math.max(0.01, size / 2 - radius);
+    const col = size > radius * 2.5 ? R.ColliderDesc.capsule(half, radius) : R.ColliderDesc.ball(radius);
     this.physics.createCollider(col.setFriction(1).setRestitution(0.15).setDensity(1.2).setCollisionGroups(GROUP_DEBRIS), body);
     this.debris.push({ obj: wrap, body, age: 0, bleed });
     if (this.debris.length > MAX_DEBRIS) this.removeDebris(0);
@@ -131,6 +132,7 @@ export class Gore {
     const d = this.debris.splice(i, 1)[0];
     this.physics!.removeRigidBody(d.body);
     d.obj.removeFromParent();
+    d.obj.traverse((o) => { if (o.userData.owned) (o as THREE.Mesh).geometry.dispose(); });
   }
 
   update(dt: number): void {
@@ -150,7 +152,7 @@ export class Gore {
         const sp = Math.hypot(d[j + 3], d[j + 4], d[j + 5]);
         this.v.set(d[j + 3], d[j + 4], d[j + 5]).normalize();
         this.q.setFromUnitVectors(Gore.UP, this.v);
-        this.m.compose(this.s.set(d[j], d[j + 1], d[j + 2]), this.q, new THREE.Vector3(0.7, 1 + sp * 0.35, 0.7));
+        this.m.compose(this.s.set(d[j], d[j + 1], d[j + 2]), this.q, new THREE.Vector3(0.65, 0.9 + sp * 0.42, 0.65));
       }
       this.drops.setMatrixAt(i, this.m);
     }
@@ -162,7 +164,8 @@ export class Gore {
       if (p && p.grow > 0) { const g = Math.min(p.grow, dt * 0.35); p.grow -= g; p.size += g; this.writeDecal(i); }
     }
 
-    if (this.physics) {
+    // A frozen or near-zero frame (hit-stop) must not reach the solver: it divides by the step.
+    if (this.physics && dt > 1e-3) {
       this.physics.timestep = Math.min(dt, 1 / 30);
       this.physics.step();
       for (let i = this.debris.length - 1; i >= 0; i--) {

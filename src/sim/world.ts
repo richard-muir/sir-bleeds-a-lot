@@ -643,7 +643,7 @@ export class World {
     a.landed = true;
     t.lastHitBy = a.id;
     t.blood = Math.min(1, t.blood + r.dealt / 60);
-    a.blood = Math.min(1, a.blood + 0.04);
+    a.blood = Math.min(1, a.blood + 0.025);
     if (a === this.knight) { a.combo++; a.comboT = 2.5; this.stats.bestCombo = Math.max(this.stats.bestCombo, a.combo); this.gainWrath(a, TUNING.wrath.hit); }
     if (t === this.knight) { this.stats.damageTaken += r.dealt; t.combo = 0; if (this.rng.chance(0.15)) this.bark(a, 'hitKnight'); }
     this.events.push({ t: 'hit', id: t.id, by: a.id, zone, dmg: r.dealt, type, killed: r.killed, x: t.x, z: t.z, dirX, dirZ, heavy: mv.hitstop >= 100 });
