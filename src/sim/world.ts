@@ -5,10 +5,11 @@ import { BARKS } from '../data/text';
 import { TUNING } from '../data/tuning';
 import { WAVES } from '../data/waves';
 import { think } from './ai';
+import { thinkBoss } from './bossai';
 import { applyHit, pickZone, rawDamage } from './damage';
 import { Rng, angleDiff, clamp, DEG } from './rng';
-import { isFinishable, pickSoftTarget, scoreCandidates, type Obstacle, type TargetScore } from './targeting';
-import { BTN, LIMBS, type Command, type Fighter, type Limb, type MoveDef, type SimEvent, type Zone } from './types';
+import { isFinishable, isHelpless, pickSoftTarget, scoreCandidates, type Obstacle, type TargetScore } from './targeting';
+import { BTN, LIMBS, NO_COMMAND, type Command, type Fighter, type Limb, type MoveDef, type SimEvent, type Zone } from './types';
 import { generateWave, type SpawnEntry } from './waves';
 
 const DT = 1 / TUNING.tickRate;
@@ -43,6 +44,8 @@ export class World {
   cheats = { invincible: false };
   targetScores: TargetScore[] = [];
   kitId = 'mail';
+  /** A single boss fight picked from the title screen: winning ends it. */
+  duel = false;
   private barkT = 0;
   private tokenT = 0;
   private snapshot: number[] = [];
@@ -58,6 +61,8 @@ export class World {
   }
 
   get(id: number): Fighter | undefined { return this.byId.get(id); }
+  /** The boss knight on the field, if this is his wave. */
+  get boss(): Fighter | undefined { return this.fighters.find((f) => f.def.boss); }
   get enemies(): Fighter[] { return this.fighters.filter((f) => f.team === 1); }
   /** Enemies still in play: alive and not escaped over the palisade. */
   get remaining(): number {
@@ -85,7 +90,7 @@ export class World {
       moveYaw: 0, lungeV: 0, buffer: null, bufferT: 0, combo: 0, comboT: 0, chainT: 0, blockT: 99, riposteT: 0, riposteTarget: 0,
       dodgeX: 0, dodgeZ: 0, sinceDodge: 99, staggerImmune: 0, invuln: false, sprinting: false, crippled: false,
       bleed: 0, bleedT: 0, prevButtons: 0, softTarget: 0, softDir: 0, lock: 0, partner: 0,
-      morale: e ? e.morale : def.morale ?? 1, fled: false, blood: 0, ai: null, lastHitBy: 0, combatT: 99,
+      morale: e ? e.morale : def.morale ?? 1, fled: false, blood: 0, ai: null, lastHitBy: 0, combatT: 99, act: null, acts: 0, hurt: 0,
     };
     this.fighters.push(f);
     this.byId.set(f.id, f);
@@ -125,6 +130,13 @@ export class World {
     this.restoreKnight();
     this.snapshot = this.knight.armour.map((a) => a.cond);
     this.events.push({ t: 'wave', phase: 'intro', index }, { t: 'announce', text: def.announce });
+    if (def.boss) { // he makes an entrance, through whichever gap is furthest from the knight
+      const k = this.knight, away = (g: number) => Math.hypot(Math.sin(GATES[g]) * this.radius - k.x, Math.cos(GATES[g]) * this.radius - k.z);
+      const e = this.wave.queue.shift()!;
+      e.gate = GATES.map((_, g) => g).sort((p, q) => away(q) - away(p))[0];
+      const f = this.spawn(e);
+      k.facing = Math.atan2(f.x - k.x, f.z - k.z);
+    }
   }
 
   /** Death is a setback: retry the same wave with the kit as it was when the wave began. */
@@ -161,14 +173,16 @@ export class World {
     const r = this.radius - 0.8;
     f.x = Math.sin(a) * r; f.z = Math.cos(a) * r;
     f.facing = a + Math.PI;
-    f.weapon = WEAPONS[e.weapon];
+    f.weapon = WEAPONS[e.weapon] ?? null;
+    if (f.def.kit) this.applyKit(f, f.def.kit);
     if (e.elite) f.armour = [{ def: ARMOUR.salvagedMail, cond: 1 }];
     f.ai = {
       hasToken: false, wait: 0, cooldown: this.rng.range(0.3, 1.5), strafe: this.rng.chance(0.5) ? 1 : -1, strafeT: this.rng.range(1.5, 4),
-      ringR: this.rng.range(TUNING.ai.ringInner, TUNING.ai.ringOuter), mode: 'ring', barkT: this.rng.range(2, 9), charging: false, fleeT: 0,
+      ringR: this.rng.range(TUNING.ai.ringInner, TUNING.ai.ringOuter), mode: 'ring', barkT: this.rng.range(2, 9), charging: false, fleeT: 0, chain: [], pattern: null, guardT: 0,
     };
     this.events.push({ t: 'spawn', id: f.id });
-    if (e.elite) this.bark(f, 'elite', true);
+    if (f.def.boss) { f.name = f.def.boss.title; f.morale = 99; f.ai.cooldown = 0.6; }
+    else if (e.elite) this.bark(f, 'elite', true);
     else if (this.rng.chance(0.2)) this.bark(f, 'spawn');
     return f;
   }
@@ -184,7 +198,12 @@ export class World {
     const w = this.wave;
     w.t += DT;
 
-    if (w.phase === 'intro' && w.t > 2.2) { w.phase = 'fight'; w.t = 0; this.events.push({ t: 'wave', phase: 'fight', index: w.index }); }
+    // Nobody swings during an introduction.
+    const boss = this.boss, staged = w.phase === 'intro' && !!boss;
+    if (staged) cmd = { ...NO_COMMAND, aimYaw: cmd.aimYaw, lock: boss!.id };
+    const introTime = boss ? TUNING.boss.introTime : 2.2;
+    if (staged && w.t >= 2 && w.t - DT < 2) this.bark(boss!, 'intro', true);
+    if (w.phase === 'intro' && w.t > introTime) { w.phase = 'fight'; w.t = 0; this.events.push({ t: 'wave', phase: 'fight', index: w.index }); }
     if (w.phase === 'fight') {
       this.stats.time += DT;
       while (w.queue.length && w.queue[0].at <= w.t) this.spawn(w.queue.shift()!);
@@ -194,7 +213,7 @@ export class World {
     this.updateTokens();
     for (const f of this.fighters) {
       if (f.state === 'gone') continue;
-      const c = f === this.knight ? cmd : think(this, f, DT);
+      const c = f === this.knight ? cmd : f.def.boss ? thinkBoss(this, f, DT) : think(this, f, DT);
       this.stepFighter(f, c);
     }
     this.integrate();
@@ -225,7 +244,7 @@ export class World {
     const waiting: Fighter[] = [];
     for (const f of this.fighters) {
       const a = f.ai;
-      if (!a || f.state === 'dead' || f.state === 'gone') continue;
+      if (!a || f.def.boss || f.state === 'dead' || f.state === 'gone') continue;
       if (a.hasToken) used += f.def.tokenCost ?? 1;
       else if (a.mode === 'ring' && a.cooldown <= 0 && f.weapon && !f.crippled) waiting.push(f);
     }
@@ -273,7 +292,7 @@ export class World {
         if (f.stateT >= f.stateDur) this.setState(f, 'idle');
         return;
       case 'down':
-        if (f.crippled && f.team === 1) { // crawl
+        if (f.crippled && f.team === 1 && !f.def.boss) { // crawl
           const m = Math.hypot(cmd.mx, cmd.mz);
           if (m > 0.1) { f.vx = (cmd.mx / m) * 0.5; f.vz = (cmd.mz / m) * 0.5; f.facing = Math.atan2(cmd.mx, cmd.mz); }
         } else if (f.stateT >= f.stateDur) { this.setState(f, 'getup'); f.stateDur = C.getupTime; }
@@ -282,6 +301,7 @@ export class World {
         f.invuln = true;
         if (f.stateT >= f.stateDur) this.setState(f, 'idle');
         return;
+      case 'act': this.stepAct(f, cmd, pressed); return;
       case 'dodge': {
         const [i0, i1] = C.dodgeIframes;
         f.invuln = f.stateT >= i0 && f.stateT <= i1;
@@ -301,10 +321,11 @@ export class World {
     const want = f.buffer && f.bufferT > 0 ? f.buffer : null;
     if (pressed & BTN.FINISH && this.tryFinisher(f, cmd)) return;
     if (pressed & BTN.SPECIAL && this.trySpecial(f, cmd)) return;
+    if (pressed & BTN.ACT && this.tryAct(f)) return;
     if (want && this.tryAction(f, cmd, want)) { f.buffer = null; return; }
 
     // Block
-    const canBlock = !!(f.shield || f.weapon) && f.moveset.riposte !== undefined;
+    const canBlock = !!(f.shield || f.weapon) && !!f.moveset.guard;
     if (cmd.buttons & BTN.BLOCK && canBlock) {
       if (f.state !== 'block') { this.setState(f, 'block'); f.blockT = 0; }
     } else if (f.state === 'block') this.setState(f, 'idle');
@@ -333,7 +354,7 @@ export class World {
     }
     if (f.state === 'block') speed *= C.blockSpeedMul;
     if (exhausted) speed *= C.exhaustedSpeedMul;
-    if (f.crippled) speed *= 0.3;
+    if (f.crippled) speed *= f.def.boss ? 0.45 : 0.3;
     if (m > 0.05) {
       const k = Math.min(1, m);
       f.vx = (cmd.mx / m) * speed * k; f.vz = (cmd.mz / m) * speed * k;
@@ -382,11 +403,47 @@ export class World {
 
   private trySpecial(f: Fighter, cmd: Command): boolean {
     const ms = f.moveset;
-    if (!ms.special || !f.shield) return false;
+    if (!ms.special || (f.team === 0 && !f.shield)) return false;
     const mv = ms.moves[ms.special];
     if (f.wrath < (mv.wrathCost ?? 0)) return false;
     f.wrath -= mv.wrathCost ?? 0;
     return this.startMove(f, cmd, mv);
+  }
+
+  /** A boss's own trick: kneel and offer his sword, or stop for something to eat. */
+  private tryAct(f: Fighter): boolean {
+    const b = f.def.boss;
+    if (!b || b.trick === 'stubborn') return false;
+    f.act = b.trick; f.acts++;
+    this.setState(f, 'act');
+    f.stateDur = b.trick === 'yield' ? C.yieldTime : C.eatTime;
+    this.bark(f, 'act', true);
+    return true;
+  }
+
+  private stepAct(f: Fighter, cmd: Command, pressed: number): void {
+    if (f.stateDur > 100) return; // this time he means it
+    if (f.act === 'yield') {
+      const target = this.get(f.lock), ms = f.moveset;
+      if (target) f.facing += clamp(angleDiff(Math.atan2(target.x - f.x, target.z - f.z), f.facing), -4 * DT, 4 * DT);
+      if (pressed & BTN.LIGHT && ms.betray && f.weapon && f.limbs.armR.state === 'ok') {
+        this.bark(f, 'betray', true);
+        this.startMove(f, cmd, ms.moves[ms.betray]);
+        return;
+      }
+      if (f.stateT >= f.stateDur) { this.bark(f, 'bored', true); this.setState(f, 'idle'); }
+      return;
+    }
+    if (f.stateT > 0.8) f.hp = Math.min(f.maxHp, f.hp + C.eatHeal * DT);
+    if (f.stateT >= f.stateDur) this.setState(f, 'idle');
+  }
+
+  /** A boss with no way left to fight gives up, and stays given up. */
+  surrender(f: Fighter): void {
+    f.act = 'yield';
+    this.setState(f, 'act');
+    f.stateDur = 999;
+    this.bark(f, 'beaten', true);
   }
 
   /**
@@ -463,7 +520,7 @@ export class World {
     // Cancel windows: after a hit lands you may cancel into dodge or block at once; combo follow-ups
     // open a little into recovery. Slower moves commit you for longer.
     const want = f.buffer && f.bufferT > 0 ? f.buffer : null;
-    if (f.team !== 0) return true;
+    if (f.team !== 0 && !f.def.boss) return true;
     if (f.landed && (want === 'dodge' || cmd.buttons & BTN.BLOCK) && tR > 0.04) return false;
     if ((want === 'light' || want === 'heavy') && tR >= Math.min(0.12, mv.recovery * 0.3)) return false;
     if (want === 'dodge' && tR >= mv.recovery * 0.5) return false;
@@ -506,7 +563,18 @@ export class World {
         this.addGold(TUNING.rewards.finisher, t.x, t.z);
         this.gainWrath(f, TUNING.wrath.kill);
         this.hitstop = 9;
-        if (!t.elite || t.hp <= t.maxHp * 0.5) {
+        if (t.def.boss) {
+          const helpless = isHelpless(t), dmg = helpless ? t.hp : t.maxHp * C.bossFinisher;
+          t.hp -= dmg;
+          t.state = 'idle';
+          this.events.push({ t: 'hit', id: t.id, by: f.id, zone: 'torso', dmg, type: 'cut', killed: false, x: t.x, z: t.z, dirX, dirZ, heavy: true });
+          if (t.hp <= 0) this.kill(t, f, true);
+          else { // he throws the knight off and gets up
+            this.setState(t, 'getup'); t.stateDur = C.getupTime + 0.35;
+            t.poise = t.maxPoise; t.staggerImmune = C.brokenImmunity;
+            t.kx += dirX * 6; t.kz += dirZ * 6;
+          }
+        } else if (!t.elite || t.hp <= t.maxHp * 0.5) {
           t.limbs.head.state = 'severed'; t.limbs.head.hp = 0; t.hp = 0;
           this.events.push({ t: 'hit', id: t.id, by: f.id, zone: 'head', dmg: 99, type: 'cut', killed: true, x: t.x, z: t.z, dirX, dirZ, heavy: true });
           this.events.push({ t: 'sever', id: t.id, limb: 'head', dirX, dirZ, force: 1.4 });
@@ -524,7 +592,7 @@ export class World {
   }
 
   private setState(f: Fighter, s: Fighter['state']): void {
-    f.state = s; f.stateT = 0;
+    f.state = s; f.stateT = 0; f.hurt = 0;
     if (s !== 'attack') f.charge = 0;
   }
 
@@ -552,7 +620,7 @@ export class World {
         if (d >= min) continue;
         if (d < 1e-4) { dx = 1; dz = 0; } else { dx /= d; dz /= d; }
         const overlap = min - d;
-        const ma = a.team === 0 ? 4 : a.elite ? 3 : 1, mb = b.team === 0 ? 4 : b.elite ? 3 : 1;
+        const ma = mass(a), mb = mass(b);
         const sa = mb / (ma + mb), sb = ma / (ma + mb);
         a.x -= dx * overlap * sa; a.z -= dz * overlap * sa;
         b.x += dx * overlap * sb; b.z += dz * overlap * sb;
@@ -612,8 +680,10 @@ export class World {
     // Attacks from behind cannot be blocked: being surrounded is the main danger.
     const front = Math.abs(angleDiff(Math.atan2(a.x - t.x, a.z - t.z), t.facing)) < C.frontArcDeg * DEG;
     if (t.state === 'block' && front && !mv.unblockable) {
-      if (t.blockT <= C.parryWindow) {
-        this.stagger(a, 1.0);
+      if (t.blockT <= C.parryWindow && t.team === 0) {
+        if (!a.def.boss) this.stagger(a, 1.0);
+        else if ((a.poise -= C.bossParryPoise) <= 0) this.breakBoss(a);
+        else { this.stagger(a, C.bossParryStagger); a.poiseDelay = 1.5; }
         t.riposteT = C.riposteWindow; t.riposteTarget = a.id;
         this.gainWrath(t, TUNING.wrath.parry);
         if (t === this.knight) this.stats.parries++;
@@ -639,8 +709,9 @@ export class World {
     }
 
     const zone: Zone = pickZone(t, mv.zones, this.rng.next());
-    const r = applyHit(t, zone, raw, type, mv.wear ?? 1);
+    const r = applyHit(t, zone, raw, type, mv.wear ?? 1, mv.gaps ?? 0);
     a.landed = true;
+    t.hurt += r.dealt;
     t.lastHitBy = a.id;
     t.blood = Math.min(1, t.blood + r.dealt / 60);
     a.blood = Math.min(1, a.blood + 0.025);
@@ -655,12 +726,13 @@ export class World {
       const scale = 0.8 + (a.weapon?.weight ?? 1) * 0.15;
       this.hitstop = Math.max(this.hitstop, Math.round((mv.hitstop / 1000) * TUNING.tickRate * scale));
     }
-    const push = (mv.push ?? C.knockback) * (t.team === 0 ? 0.35 : t.elite ? 0.4 : 1);
+    const push = (mv.push ?? C.knockback) * (t.team === 0 ? 0.35 : t.def.boss ? 0.2 : t.elite ? 0.4 : 1);
     t.kx += dirX * push; t.kz += dirZ * push;
 
     if (r.severed) this.onSever(t, zone as Limb, dirX, dirZ, a);
-    if (r.killed) { this.kill(t, a); return; }
+    if (r.killed) { this.kill(t, a, type === 'cut' && zone === 'head'); return; }
     if (t.state === 'down') return;
+    if (t.def.boss) { this.hitBoss(t, mv); return; }
 
     t.poise -= mv.poise; t.poiseDelay = 1.5;
     if (t.staggerImmune > 0) return;
@@ -672,12 +744,25 @@ export class World {
     }
   }
 
+  /** Poise for bosses: it takes real work to break, and he cannot be broken again straight after. */
+  private hitBoss(t: Fighter, mv: MoveDef): void {
+    if (t.state === 'act' && t.act === 'eat' && t.hurt >= C.eatSpill) { this.stagger(t, 1); this.bark(t, 'interrupted', true); return; }
+    if (t.staggerImmune > 0 || isHelpless(t)) return;
+    t.poise -= mv.poise; t.poiseDelay = 1.5;
+    if (t.poise <= 0) this.breakBoss(t);
+  }
+  private breakBoss(f: Fighter): void {
+    this.stagger(f, C.brokenTime);
+    f.poise = f.maxPoise; f.staggerImmune = C.brokenTime + C.brokenImmunity;
+    this.bark(f, 'broken', true);
+  }
+
   private stagger(f: Fighter, dur: number): void {
     if (f.state === 'dead' || f.state === 'down' || f.state === 'finished') return;
     this.releaseToken(f);
     this.setState(f, 'stagger');
     f.stateDur = dur; f.move = null;
-    f.staggerImmune = f.team === 0 ? dur + C.staggerImmunity : 0;
+    if (!f.def.boss) f.staggerImmune = f.team === 0 ? dur + C.staggerImmunity : 0;
   }
 
   private knockdown(f: Fighter): void {
@@ -685,7 +770,7 @@ export class World {
     this.releaseToken(f);
     this.setState(f, 'down');
     f.stateDur = f.team === 0 ? 0.9 : C.downTime; f.move = null; f.poise = f.maxPoise;
-    f.staggerImmune = f.team === 0 ? 2 : 0;
+    f.staggerImmune = f.team === 0 ? 2 : f.def.boss ? C.brokenImmunity : 0;
     this.events.push({ t: 'knockdown', id: f.id });
   }
 
@@ -693,24 +778,49 @@ export class World {
     this.events.push({ t: 'sever', id: t.id, limb, dirX, dirZ, force: 1 });
     if (by === this.knight) { this.stats.severs++; this.gainWrath(by, TUNING.wrath.sever); this.addGold(TUNING.rewards.sever, t.x, t.z); }
     if (limb === 'head') return;
+    const boss = t.def.boss;
     t.bleed = t.team === 0 ? C.bleedKnight : C.bleedPeasant;
     t.bleedT = t.team === 0 ? C.bleedKnightTime : 999;
+    if (boss) t.bleed = 0; // nobody wins a duel by waiting
     if (limb === 'armR' && t.weapon) { t.weapon = null; this.events.push({ t: 'drop', id: t.id, what: 'weapon' }); this.recalcWeight(t); }
     if (limb === 'armL' && t.shield) { t.shield = null; this.events.push({ t: 'drop', id: t.id, what: 'shield' }); this.recalcWeight(t); }
     if (limb === 'legL' || limb === 'legR') {
       t.crippled = true;
-      if (t.team === 1) { this.knockdown(t); t.stateDur = 999; if (t.ai) t.ai.mode = 'crawl'; }
+      if (t.team === 1 && !boss) { this.knockdown(t); t.stateDur = 999; if (t.ai) t.ai.mode = 'crawl'; }
       else this.knockdown(t);
     }
     if (t.team === 1) {
       this.bark(t, limb === 'armL' ? 'armL' : limb === 'armR' ? 'armR' : 'leg', true);
-      if (!t.elite && !t.crippled && t.ai) { t.morale = Math.min(t.morale, limb === 'armR' ? -1 : 0.1); }
+      if (!t.elite && !boss && !t.crippled && t.ai) { t.morale = Math.min(t.morale, limb === 'armR' ? -1 : 0.1); }
       this.moraleShock(t.x, t.z, TUNING.ai.moraleSever, t);
     }
   }
 
-  private kill(t: Fighter, by: Fighter): void {
-    if (t.state === 'dead') return;
+  /**
+   * Sir Vival's trick. Running out of health costs him a limb instead of his life, and he gets some of
+   * it back out of spite. Only when there is nothing left to take can he be killed.
+   */
+  private refuses(t: Fighter, by: Fighter): boolean {
+    const limb = (['armL', 'legL', 'armR', 'legR'] as Limb[]).find((l) => t.limbs[l].state === 'ok');
+    if (t.def.boss?.trick !== 'stubborn' || !limb) return false;
+    if (t.state === 'finished') t.state = 'idle';
+    t.limbs[limb].hp = 0; t.limbs[limb].state = 'severed';
+    const missing = LIMBS.filter((l) => t.limbs[l].state !== 'ok').length;
+    t.hp = t.maxHp * C.stubbornHp[missing - 1];
+    t.poise = t.maxPoise;
+    this.stagger(t, 0.9);
+    this.onSever(t, limb, Math.sin(by.facing), Math.cos(by.facing), by);
+    this.hitstop = Math.max(this.hitstop, 8);
+    return true;
+  }
+
+  private kill(t: Fighter, by: Fighter, behead = false): void {
+    if (t.state === 'dead' || this.refuses(t, by)) return;
+    if (t.def.boss && (behead || isHelpless(t))) {
+      t.limbs.head.state = 'severed'; t.limbs.head.hp = 0;
+      this.events.push({ t: 'sever', id: t.id, limb: 'head', dirX: Math.sin(by.facing), dirZ: Math.cos(by.facing), force: 1.4 });
+    }
+    if (t.def.boss) { this.bark(t, 'death', true); this.hitstop = Math.max(this.hitstop, 14); }
     this.releaseToken(t);
     const fleeing = t.ai?.mode === 'flee' || t.ai?.mode === 'cower';
     this.setState(t, 'dead');
@@ -736,7 +846,7 @@ export class World {
   /** Morale: seeing a neighbour dismembered or finished makes peasants think about their choices. */
   private moraleShock(x: number, z: number, amount: number, except?: Fighter): void {
     for (const f of this.fighters) {
-      if (f.team !== 1 || f === except || !f.ai || f.elite || f.state === 'dead' || f.state === 'gone') continue;
+      if (f.team !== 1 || f === except || !f.ai || f.elite || f.def.boss || f.state === 'dead' || f.state === 'gone') continue;
       if (Math.hypot(f.x - x, f.z - z) > TUNING.ai.moraleRadius) continue;
       f.morale -= amount * this.rng.range(0.6, 1.3);
     }
@@ -755,7 +865,7 @@ export class World {
 
   bark(f: Fighter, kind: string, force = false): void {
     if (!force && this.barkT > 0) return;
-    const lines = BARKS[kind];
+    const lines = f.def.boss ? f.def.boss.barks[kind] : BARKS[kind];
     if (!lines) return;
     this.barkT = TUNING.ai.barkGap;
     this.events.push({ t: 'bark', id: f.id, text: this.rng.pick(lines) });
@@ -795,7 +905,7 @@ export class World {
     for (const l of lines) gold += l[1];
     this.gold += gold;
     this.summary = { index: i, gold, lines, stats: { ...s } };
-    const last = i >= WAVES.length - 1;
+    const last = this.duel || i >= WAVES.length - 1;
     this.wave.phase = last ? 'victory' : 'cleared';
     this.events.push({ t: 'wave', phase: this.wave.phase, index: i });
   }
@@ -806,11 +916,14 @@ export class World {
   debugSpawn(type: string, count: number, elite = false): void {
     for (let i = 0; i < count; i++) {
       const fd = FIGHTERS[type];
-      this.spawn({ type, at: 0, gate: this.rng.int(4), name: elite ? 'Debug Foreman' : `Debug ${fd.label} ${i + 1}`, elite, weapon: this.rng.pick(fd.weapons) });
+      this.spawn({ type, at: 0, gate: this.rng.int(4), name: elite ? 'Debug Foreman' : `Debug ${fd.label} ${i + 1}`, elite, weapon: fd.weapons.length ? this.rng.pick(fd.weapons) : '' });
     }
     if (this.wave.phase !== 'fight') { this.wave.phase = 'fight'; this.wave.t = 0; }
   }
 }
+
+/** How hard a body is to shove aside. */
+function mass(f: Fighter): number { return f.team === 0 ? 4 : f.def.boss ? 6 : f.elite ? 3 : 1; }
 
 function newStats(): WaveStats {
   return { kills: 0, severs: 0, finishers: 0, parries: 0, damageTaken: 0, time: 0, fled: 0, bestCombo: 0 };

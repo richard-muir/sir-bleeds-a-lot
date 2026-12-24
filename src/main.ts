@@ -4,6 +4,8 @@ import '@fontsource/im-fell-english/400-italic.css';
 import './ui/style.css';
 import { GameAudio } from './audio/audio';
 import { TUNING } from './data/tuning';
+import { BOSSES } from './data/bosses';
+import { BOSS_WAVES } from './data/waves';
 import { Input } from './input/input';
 import { loadLibrary } from './render/assets';
 import { GameRenderer } from './render/renderer';
@@ -40,7 +42,7 @@ async function boot(): Promise<void> {
     audio.setVolumes(s.volume, s.music);
     writeSave(save);
   };
-  const persist = () => { save.gold = world.gold; save.bestWave = Math.max(save.bestWave, world.wave.index + (world.wave.phase === 'cleared' || world.wave.phase === 'victory' ? 1 : 0)); save.kit = world.kitId; writeSave(save); };
+  const persist = () => { save.gold = world.gold; if (world.duel) { writeSave(save); return; } save.bestWave = Math.max(save.bestWave, world.wave.index + (world.wave.phase === 'cleared' || world.wave.phase === 'victory' ? 1 : 0)); save.kit = world.kitId; writeSave(save); };
 
   const setMode = (m: Mode) => {
     mode = m;
@@ -51,13 +53,14 @@ async function boot(): Promise<void> {
   };
 
   const ui = new UI({
-    start(from) {
+    start(from, duel = false) {
       audio.start();
-      const gold = from > 0 ? save.gold : 0;
+      const gold = from > 0 || duel ? save.gold : 0;
       world = new World((Date.now() % 100000) + 1);
       if (save.kit !== 'mail') world.applyKit(world.knight, save.kit);
       world.gold = gold;
-      if (from > 0) world.startWave(from);
+      world.duel = duel;
+      if (from > 0) { world.events.length = 0; world.startWave(from); }
       renderer.clearField();
       input.lock = 0; input.yaw = 0; input.pitch = 0.24;
       setMode('playing');
@@ -105,6 +108,7 @@ async function boot(): Promise<void> {
   ui.title();
 
   // Test and soak hooks: ?autoplay=1 starts a bot-driven run, ?wave=N picks the wave.
+  if (params.has('boss')) { const b = BOSS_WAVES[Math.max(0, +params.get('boss')! - 1)]; if (b) { world.duel = true; world.startWave(b.wave); setMode('playing'); } }
   if (params.has('autoplay')) {
     input.autoplay = true; ui.flags.autoplay = true;
     world = new World(7);
@@ -138,7 +142,10 @@ async function boot(): Promise<void> {
           renderer.handle(e, world); audio.handle(e, world); ui.handle(e, world, renderer);
           if (e.t === 'wave') {
             if (e.phase === 'cleared') { persist(); setTimeout(() => { if (world.wave.phase === 'cleared') { setMode('panel'); ui.cleared(world); if (input.autoplay) setTimeout(() => (document.querySelector('#next') as HTMLElement | null)?.click(), 1200); } }, 1400); }
-            if (e.phase === 'victory') { save.wave = 0; persist(); setTimeout(() => { setMode('panel'); ui.victory(world); }, 1800); }
+            // Go in facing the boss, locked on.
+            if (e.phase === 'intro' && world.boss) { const b = world.boss, k = world.knight; input.lock = 0; input.pitch = 0.24; input.yaw = Math.atan2(b.x - k.x, b.z - k.z); }
+            if (e.phase === 'fight' && world.boss) input.lock = world.boss.id;
+            if (e.phase === 'victory') { if (!world.duel) save.wave = 0; persist(); setTimeout(() => { setMode('panel'); ui.victory(world); }, 1800); }
             if (e.phase === 'dead') { input.lock = 0; setTimeout(() => { if (world.wave.phase === 'dead') { setMode('panel'); ui.dead(world); } }, 2200); }
             if (e.phase === 'intro') audio.setMusic('fight');
           }
@@ -161,7 +168,7 @@ async function boot(): Promise<void> {
 }
 
 /**
- * Model gallery: ?gallery=knight|plate|mob|farmhand|woodcutter|foreman|all
+ * Model gallery: ?gallery=knight|plate|mob|farmhand|woodcutter|foreman|bosses|sirVival|sirRender|sirLoin|all
  * Optional: rot (degrees), dist, h (look height), n (how many), blood (0..1), break (armour piece id), spin=1.
  */
 function gallery(renderer: GameRenderer, q: URLSearchParams): void {
@@ -171,10 +178,12 @@ function gallery(renderer: GameRenderer, q: URLSearchParams): void {
   const n = +(q.get('n') ?? 5);
   const line: { type: string; elite?: boolean }[] = what === 'all'
     ? [{ type: 'mob' }, { type: 'mob' }, { type: 'farmhand' }, { type: 'woodcutter' }, { type: 'woodcutter', elite: true }, { type: 'mob' }, { type: 'mob' }]
+    : what === 'bosses' ? Object.keys(BOSSES).map((type) => ({ type }))
+    : BOSSES[what] ? [{ type: what }]
     : what === 'knight' || what === 'plate' ? [] : Array.from({ length: n }, () => ({ type: what === 'foreman' ? 'woodcutter' : what, elite: what === 'foreman' }));
   const k = world.knight;
   if (what === 'plate' || q.get('kit') === 'plate') world.applyKit(k, 'plate');
-  const cx = 6, cz = 6, gap = 1.05;
+  const cx = 6, cz = 6, gap = what === 'bosses' ? 1.6 : 1.05;
   const showKnight = what === 'all' || what === 'knight' || what === 'plate';
   k.x = showKnight ? cx : 60; k.z = cz; k.facing = Math.PI;
   line.forEach((l, i) => {

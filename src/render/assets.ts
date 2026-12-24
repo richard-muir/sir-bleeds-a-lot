@@ -33,6 +33,8 @@ export interface Library {
   restLocalQ: THREE.Quaternion[];
   restWorldQ: THREE.Quaternion[];
   knight: PartMesh[];
+  /** Pieces only boss knights wear. */
+  bosses: PartMesh[];
   folk: [PartMesh[], PartMesh[]];
   props: Record<string, THREE.Mesh[]>;
   toolInfo: FolkInfo['tools'];
@@ -45,7 +47,7 @@ let lib: Library | null = null;
 export function library(): Library { if (!lib) throw new Error('Models are not loaded yet'); return lib; }
 
 /** Rough download size, for the loading bar; servers that compress do not send a total. */
-const TOTAL_BYTES = 11_100_000;
+const TOTAL_BYTES = 13_300_000;
 
 export async function loadLibrary(onProgress: (fraction: number) => void): Promise<Library> {
   // Decode textures through <img>. Some hosts' security policies forbid fetch() of blob: URLs, which is
@@ -59,8 +61,9 @@ export async function loadLibrary(onProgress: (fraction: number) => void): Promi
     onProgress(Math.min(0.97, n / TOTAL_BYTES));
   });
   const json = async (file: string) => { const r = await fetch(`./models/${file}`); if (!r.ok) throw new Error(`${file}: ${r.status}`); return r.json(); };
-  const [knightG, folkG, folkLowG, toolsG, swordG, shieldG, animG, info, manifest] = await Promise.all([
+  const [knightG, folkG, folkLowG, toolsG, swordG, shieldG, animG, bossG, armsG, info, manifest] = await Promise.all([
     load('knight.glb'), load('peasants.glb'), load('peasants_lod1.glb'), load('farm_tools.glb'), load('ArmingSword.glb'), load('HeaterShield.glb'), load('animations.glb'),
+    load('bosses.glb'), Promise.all(['Estoc', 'Haunch', 'VivalShield', 'WarHammer', 'RondelDagger'].map((n) => load(`${n}.glb`))),
     json('peasants.json') as Promise<FolkInfo>, json('animations.json'),
   ]);
 
@@ -129,10 +132,10 @@ export async function loadLibrary(onProgress: (fraction: number) => void): Promi
     return b;
   };
 
-  const knight = parts(knightG), folk: [PartMesh[], PartMesh[]] = [parts(folkG), parts(folkLowG, false)];
+  const knight = parts(knightG), bosses = parts(bossG), folk: [PartMesh[], PartMesh[]] = [parts(folkG), parts(folkLowG, false)];
   lib = {
-    bones, index, parent, restLocalQ, restWorldQ, knight, folk,
-    props: { ...prop(toolsG), ...prop(swordG), ...prop(shieldG) }, toolInfo: info.tools, materials,
+    bones, index, parent, restLocalQ, restWorldQ, knight, bosses, folk,
+    props: { ...prop(toolsG), ...prop(swordG), ...prop(shieldG), ...Object.assign({}, ...armsG.map(prop)) }, toolInfo: info.tools, materials,
     clips: bakeClips(animG.animations, manifest, bones, parent, restLocalQ, src.map((b) => b.position)), build,
   };
   onProgress(1);

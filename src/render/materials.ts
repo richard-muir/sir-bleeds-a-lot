@@ -6,7 +6,7 @@ import { library } from './assets';
 // one shader, so a drenched mob costs no more than a clean one.
 
 export const BLOOD_LEVELS = 5;
-const METAL = new Set(['plate', 'helms', 'mail_tile', 'ArmingSword']);
+const METAL = new Set(['plate', 'helms', 'mail_tile', 'ArmingSword', 'boss', 'Estoc', 'WarHammer', 'RondelDagger']);
 const cache = new Map<string, THREE.MeshStandardMaterial>();
 let noise: THREE.DataTexture | null = null;
 

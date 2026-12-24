@@ -33,6 +33,12 @@ export const CLEAR_LINES = [
   'The barber-surgeon has put things back, mostly the right way round.',
   'Order is restored. The mud is a slightly different colour.',
 ];
-export const VICTORY_LINE = 'The Turnip Rebellion is over. The turnips were unharmed.';
+export const VICTORY_LINE = 'Three knights have been persuaded. The turnips were unharmed.';
+/** After a duel, by boss. */
+export const BOSS_CLEAR: Record<string, string> = {
+  sirVival: 'There was nothing left of him to disagree with.',
+  sirRender: 'His surrender has been accepted.',
+  sirLoin: 'He will be missed, chiefly by butchers.',
+};
 
 export const NAMED_SUFFIX: Record<string, string> = { woodcutter: 'the Woodcutter', farmhand: '', mob: '' };

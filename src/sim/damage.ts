@@ -28,14 +28,14 @@ export function effectiveProtection(a: ArmourState | null, type: DamageType): nu
 
 /** Raw damage before armour: weapon damage x move multiplier x charge bonus x any outside multiplier. */
 export function rawDamage(weapon: WeaponDef | null, move: MoveDef, charge = 0, mul = 1): number {
-  const base = weapon ? weapon.damage : 5;
+  const base = move.flat ?? (weapon ? weapon.damage : 5);
   return base * move.dmg * (1 + (move.chargeDmg ?? 0) * charge) * mul;
 }
 
 /** Pure damage calculation: what would this hit do? Nothing is mutated. */
-export function computeHit(target: Fighter, zone: Zone, raw: number, type: DamageType): Omit<HitResult, 'armourBroke' | 'severed' | 'killed'> {
+export function computeHit(target: Fighter, zone: Zone, raw: number, type: DamageType, gaps = 0): Omit<HitResult, 'armourBroke' | 'severed' | 'killed'> {
   const piece = armourOn(target, zone);
-  const protection = effectiveProtection(piece, type);
+  const protection = effectiveProtection(piece, type) * (1 - gaps);
   const bare = piece ? 1 : TUNING.combat.unarmouredMul;
   const through = raw * (1 - protection) * bare;
   const dealt = through * TUNING.combat.zoneHpMul[zone];
@@ -46,8 +46,8 @@ export function computeHit(target: Fighter, zone: Zone, raw: number, type: Damag
  * Apply a hit: wears armour, damages the limb, severs it if a cut takes it to zero,
  * and removes health. Returns what happened so the caller can raise events.
  */
-export function applyHit(target: Fighter, zone: Zone, raw: number, type: DamageType, wearMul = 1): HitResult {
-  const r = computeHit(target, zone, raw, type);
+export function applyHit(target: Fighter, zone: Zone, raw: number, type: DamageType, wearMul = 1, gaps = 0): HitResult {
+  const r = computeHit(target, zone, raw, type, gaps);
   let armourBroke = false;
   if (r.armourPiece) {
     const wear = (raw * TUNING.combat.wearByType[type] * wearMul) / r.armourPiece.def.durability;
@@ -63,7 +63,8 @@ export function applyHit(target: Fighter, zone: Zone, raw: number, type: DamageT
       if (limb.hp <= 0) {
         limb.hp = 0;
         // Only an edge takes a limb off. Blunt and pierce still wreck the health bar.
-        if (type === 'cut') { limb.state = 'severed'; severed = true; }
+        // A boss's head is his last word: it only leaves with his life (World.kill).
+        if (type === 'cut' && !(zone === 'head' && target.def.boss)) { limb.state = 'severed'; severed = true; }
       }
     }
   }

@@ -21,7 +21,7 @@ export function generateWave(def: WaveDef, seed: number): SpawnEntry[] {
     const fd = FIGHTERS[g.type];
     if (!fd) throw new Error(`Unknown peasant type "${g.type}" in wave "${def.title}"`);
     for (let i = 0; i < g.count; i++) {
-      list.push({ type: g.type, at: 0, gate: 0, name: g.name ?? makeName(rng), elite: !!g.elite, weapon: rng.pick(fd.weapons) });
+      list.push({ type: g.type, at: 0, gate: 0, name: g.name ?? makeName(rng), elite: !!g.elite, weapon: fd.weapons.length ? rng.pick(fd.weapons) : '' });
     }
   }
   // Shuffle the rank and file; elites always arrive last so the wave builds to them.

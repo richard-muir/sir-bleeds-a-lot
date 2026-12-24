@@ -82,3 +82,36 @@ export const BREAKS: Record<string, string[]> = {
   chausses: ['Legs_MailChausses'], plateLegs: ['Legs_Plate', 'Feet_Sabatons'],
   salvagedMail: ['Torso_MailHauberk'],
 };
+
+/** Boss knights: what they wear (item to tint), the face under it, and what is in the other hand. */
+export interface BossLook {
+  build: string; scale: number;
+  wear: Record<string, string>;
+  /** Always visible, or `hair`, which waits for the helm to come off. */
+  face: Record<string, string>; hair: Record<string, string>;
+  shield?: string; offhand?: string;
+  /** Joints of beef on the belt, one for each meal. */
+  larder?: number;
+}
+const RUST = '#c9b49a', WEATHERED = '#d8d4cc', PALE = '#fff0e6', RUDDY = '#f0b9a0';
+export const BOSS_LOOK: Record<string, BossLook> = {
+  sirVival: {
+    build: 'Knight', scale: 1.08, shield: 'VivalShield',
+    wear: { Body: RUST, Head_BatteredHelm: WHITE, Neck_MailCoif: RUST, Torso_MailHauberk: RUST, House_VivalSurcoat: WHITE, Arms_MailSleeves: RUST, Hands_LeatherGloves: '#8f8478', Legs_MailChausses: RUST, Feet_LeatherBoots: '#8f8478' },
+    face: { Head_Oldtimer: PALE, Brows_Oldtimer: HAIR.white, Beard_Full_Oldtimer: HAIR.white }, hair: { Ears_Oldtimer: PALE, Hair_Tonsured: HAIR.white },
+  },
+  sirRender: {
+    build: 'Knight', scale: 1.06, offhand: 'RondelDagger',
+    wear: { Body: WHITE, Head_Sallet: WHITE, Neck_Gorget: WHITE, Torso_MailHauberk: '#b9b6b2', Torso_Brigandine: WHITE, Arms_Plate: WEATHERED, Hands_LeatherGloves: '#5e5650', Legs_Plate: WEATHERED, Feet_LeatherBoots: '#5e5650' },
+    face: { Head_Beanpole: PALE, Brows_Beanpole: HAIR.black, Beard_Goat_Beanpole: HAIR.black, Beard_Moustache_Beanpole: HAIR.black }, hair: { Ears_Beanpole: PALE, Hair_Shaggy: HAIR.black },
+  },
+  sirLoin: {
+    build: 'Ox', scale: 1.24, larder: 3,
+    wear: { Body: WHITE, Head_OpenBascinet: WHITE, Neck_Gorget: WHITE, Torso_BeefCuirass: WHITE, Arms_Plate: WHITE, Hands_HourglassGauntlets: WHITE, Legs_Plate: WHITE, Feet_Sabatons: WHITE },
+    face: { Head_Ox: RUDDY, Brows_Ox: HAIR.red, Beard_Moustache_Ox: HAIR.red }, hair: { Ears_Ox: RUDDY, Hair_Tonsured: HAIR.red },
+  },
+};
+Object.assign(BREAKS, {
+  batteredHelm: ['Head_BatteredHelm'], wornHauberk: ['House_VivalSurcoat', 'Torso_MailHauberk'], sallet: ['Head_Sallet'], brigandine: ['Torso_Brigandine'],
+  openBascinet: ['Head_OpenBascinet'], beefCuirass: ['Torso_BeefCuirass'], harnessArms: ['Arms_Plate'], harnessLegs: ['Legs_Plate'],
+});
