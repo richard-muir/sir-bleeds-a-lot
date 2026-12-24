@@ -13,7 +13,7 @@ import { Gore, type GoreLevel } from './gore';
 import { LIMB_LEN, Rig } from './rig';
 
 const ZONE_Y: Record<Zone, number> = { head: 1.62, torso: 1.2, armL: 1.25, armR: 1.25, legL: 0.55, legR: 0.55 };
-const MAX_CORPSES = 45;
+const MAX_CORPSES = 30;
 /** What the camera must not pass through or behind: the well and its roof, the cart, the gibbet and its cage. */
 const CAM_BLOCKERS = [{ x: 0, z: 0, r: 1.7, top: 3.05 }, { x: -7.5, z: 6, r: 1.9, top: 1.5 }, { x: 8, z: -6.5, r: 0.35, top: 5.1 }, { x: 9.8, z: -6.5, r: 0.5, top: 3.8 }];
 
@@ -87,6 +87,8 @@ export class GameRenderer {
   private time = 0;
   private menuAngle = 0;
   private flash: THREE.PointLight;
+  /** A different village every visit. */
+  private crowdSeed = (Math.random() * 1e9) | 0;
   quality: 'low' | 'high';
 
   constructor(canvas: HTMLCanvasElement, quality: 'low' | 'high') {
@@ -96,7 +98,7 @@ export class GameRenderer {
     this.three.shadowMap.enabled = quality === 'high';
     this.three.shadowMap.type = THREE.PCFShadowMap;
     this.three.toneMapping = THREE.ACESFilmicToneMapping;
-    this.three.toneMappingExposure = 1.45;
+    this.three.toneMappingExposure = 1.15;
     this.arena = new Arena(this.scene, quality, this.three);
     this.gore = new Gore(this.scene);
 
@@ -118,7 +120,7 @@ export class GameRenderer {
     if (quality === 'high') {
       const c = (this.composer = new EffectComposer(this.three));
       c.addPass(new RenderPass(this.scene, this.camera));
-      c.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.6, 0.93));
+      c.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.55, 1.25));
       c.addPass((this.grade = new ShaderPass(GradeShader)));
       c.addPass(new OutputPass());
     }
@@ -142,7 +144,7 @@ export class GameRenderer {
 
   private makeView(f: Fighter, kit?: string): View {
     const knight = f.def.look === 'knight';
-    const rig = new Rig(f.elite ? 'foreman' : f.def.look, f.weapon?.model ?? null, { scale: knight ? 1.16 : (f.def.scale ?? 1) * (f.elite ? 1.1 : 0.93 + ((f.id * 37) % 13) / 100), kit, shield: !!f.shield, twoHanded: f.weapon?.twoHanded, seed: f.id * 2654435761 >>> 8 });
+    const rig = new Rig(f.elite ? 'foreman' : f.def.look, f.weapon?.model ?? null, { scale: knight ? 1.04 : f.elite ? 1.1 : 1, kit, shield: !!f.shield, seed: (f.id * 2654435761 + this.crowdSeed) >>> 0 });
     this.scene.add(rig.root);
     const v: View = { rig, f, x: f.x, z: f.z, yaw: f.facing, px: f.x, pz: f.z, vx: 0, vz: 0, kit, sink: 0, hitX: 0, hitZ: 1, hitHeavy: false };
     rig.root.position.set(f.x, 0, f.z); rig.root.rotation.y = f.facing;
@@ -175,7 +177,8 @@ export class GameRenderer {
       // Eyes on the enemy: peasants watch the knight, the knight watches his target.
       const tid = f.team === 1 ? (f.ai?.mode === 'flee' || f.ai?.mode === 'cower' ? 0 : world.knight.id) : lock || f.softTarget;
       const tv = tid ? this.views.get(tid) : undefined;
-      v.rig.lookAt = tv ? (v.rig.lookAt ?? new THREE.Vector3()).set(tv.x, 1.55 * tv.rig.scale, tv.z) : null;
+      v.rig.lookAt = tv ? (v.rig.lookAt ?? new THREE.Vector3()).set(tv.x, 1.6 * tv.rig.scale, tv.z) : null;
+      v.rig.setDetail(Math.hypot(v.x - this.camera.position.x, v.z - this.camera.position.z), this.quality === 'high');
       v.rig.update(f, dt, fwd, side);
       v.rig.setBlood(f.blood);
     }
@@ -220,13 +223,21 @@ export class GameRenderer {
         if (v && e.what === 'weapon' && v.rig.weapon?.parent) this.flingItem(v, 'weapon', 0, 0);
         if (v && e.what === 'shield' && v.rig.shield?.parent) this.flingItem(v, 'shield', 0, 0);
         break;
-      case 'armourBreak': if (v) { v.rig.breakArmour(e.piece); this.trauma = Math.min(1, this.trauma + 0.3); } break;
+      case 'armourBreak':
+        if (v) {
+          const helm = v.rig.breakArmour(e.piece);
+          if (helm) this.gore.fling(helm, -0.28, 0.13, new THREE.Vector3((Math.random() - 0.5) * 3, 4, (Math.random() - 0.5) * 3));
+          this.trauma = Math.min(1, this.trauma + 0.3);
+        }
+        break;
+      case 'bark': v?.rig.shout(1.4); if (v && v.f.state === 'idle' && !v.f.ai?.hasToken && v.f.ai?.mode === 'ring' && Math.random() < 0.6) v.rig.play('Jeer'); break;
+      case 'wave': if (e.phase === 'cleared' || e.phase === 'victory') this.views.get(world.knight.id)?.rig.play('Victory'); break;
       case 'windup':
         if (v && v.f.team === 1 && v.rig.weapon) this.glint(v, 0.7, 0xfff2d8);
         break;
       case 'parry': {
         const a = this.views.get(e.by);
-        if (v) this.glint(v, 1.6, 0xffffff, true);
+        if (v) { this.glint(v, 1.6, 0xffffff, true); v.rig.play('Parry'); }
         if (a && v) { this.flash.position.set((a.x + v.x) / 2, 1.3, (a.z + v.z) / 2); this.flash.intensity = 40; }
         this.trauma = Math.min(1, this.trauma + 0.35);
         break;
@@ -234,7 +245,7 @@ export class GameRenderer {
       case 'block': {
         const a = this.views.get(e.by);
         if (v) this.glint(v, 0.9, 0xffe0b0, true);
-        if (v && a) { const d = Math.hypot(v.x - a.x, v.z - a.z) || 1; v.rig.flinch((v.x - a.x) / d, (v.z - a.z) / d, e.broke ? 0.9 : 0.4); }
+        if (v && a) { const d = Math.hypot(v.x - a.x, v.z - a.z) || 1; v.rig.flinch((v.x - a.x) / d, (v.z - a.z) / d, e.broke ? 0.9 : 0.4); if (!e.broke) v.rig.play('BlockHit'); }
         this.trauma = Math.min(1, this.trauma + (e.broke ? 0.45 : 0.2));
         break;
       }
@@ -250,19 +261,18 @@ export class GameRenderer {
     const o = v.rig[what];
     if (!o) return;
     v.rig[what] = null;
-    this.gore.fling(o, 0.1, 0.09, new THREE.Vector3(dx * 2 + (Math.random() - 0.5) * 2, 2 + Math.random() * 2, dz * 2 + (Math.random() - 0.5) * 2));
+    this.gore.fling(o, what === 'weapon' ? -v.rig.tip : 0.1, what === 'weapon' ? 0.045 : 0.12, new THREE.Vector3(dx * 2 + (Math.random() - 0.5) * 2, 2 + Math.random() * 2, dz * 2 + (Math.random() - 0.5) * 2));
   }
 
   private sever(v: View, limb: Limb, dirX: number, dirZ: number, force: number): void {
-    const g = v.rig.detachLimb(limb);
+    const gory = this.gore.level !== 'off', g = v.rig.detachLimb(limb, gory);
     if (!g) return;
     if (limb === 'armR') this.flingItem(v, 'weapon', dirX, dirZ);
     if (limb === 'armL') this.flingItem(v, 'shield', dirX, dirZ);
-    v.rig.stumps[limb].visible = this.gore.level !== 'off';
     const up = limb === 'head' ? 5.5 : 3.5;
     const vel = new THREE.Vector3(dirX * 3.5 * force + (Math.random() - 0.5) * 2.5, up + Math.random() * 2, dirZ * 3.5 * force + (Math.random() - 0.5) * 2.5);
-    if (this.gore.level === 'off') { g.removeFromParent(); return; }
-    this.gore.fling(g, limb === 'head' ? 0.01 : LIMB_LEN[limb], limb === 'head' ? 0.12 : 0.07, vel, 1);
+    if (!gory) return;
+    this.gore.fling(g, (limb === 'head' ? -1 : 1) * LIMB_LEN[limb] * v.rig.scale, limb === 'head' ? 0.11 : 0.06, vel, 1);
     this.spurts.push({ view: v, limb, t: limb === 'head' ? 2.2 : 3.2 });
     this.trauma = Math.min(1, this.trauma + 0.2);
   }
@@ -278,8 +288,9 @@ export class GameRenderer {
 
   private glint(v: View, size: number, color: number, atHand = false): void {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex, color, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false }));
-    const p = new THREE.Vector3(0, 0, atHand ? 0.3 : (v.f.weapon?.reach ?? 1) * 0.7);
-    (atHand && v.rig.shield ? v.rig.shield : v.rig.weapon ?? v.rig.arms.R.hand).localToWorld(p);
+    const onShield = atHand && !!v.rig.shield;
+    const p = new THREE.Vector3(0, onShield ? 0 : v.rig.tip * (atHand ? 0.35 : 0.8), 0);
+    (onShield ? v.rig.shield! : v.rig.weapon ?? v.rig.bones.RightHand).localToWorld(p);
     s.position.copy(p); s.scale.setScalar(size);
     this.scene.add(s);
     this.glints.push({ s, t: 0.32 });
@@ -301,7 +312,7 @@ export class GameRenderer {
       if (s.t <= 0) { this.spurts.splice(i, 1); continue; }
       const pulse = Math.sin(s.t * 14) > 0.2;
       if (pulse && Math.random() < 0.8) {
-        s.view.rig.stumps[s.limb].getWorldPosition(tmp);
+        s.view.rig.stumpPosition(s.limb, tmp);
         const out = s.limb === 'armL' ? 1 : s.limb === 'armR' ? -1 : 0, yaw = s.view.yaw;
         this.gore.spray(tmp.x, tmp.y, tmp.z, Math.cos(yaw) * out * 0.6, -Math.sin(yaw) * out * 0.6, s.limb === 'head' ? 4 : 2, s.limb === 'head' ? 2.5 : 3.5);
       }
@@ -344,7 +355,7 @@ export class GameRenderer {
     const swinging = k.state === 'attack' && k.phase === 'active' && !!blade?.parent && !k.move?.reach;
     const N = 14;
     if (swinging && blade) {
-      const a = blade.localToWorld(new THREE.Vector3(0, 0, 0.35)), b = blade.localToWorld(new THREE.Vector3(0, 0, 1.05));
+      const a = blade.localToWorld(new THREE.Vector3(0, kv.rig.tip * 0.35, 0)), b = blade.localToWorld(new THREE.Vector3(0, kv.rig.tip, 0));
       this.trailPts.unshift(a, b);
     } else if (this.trailPts.length) this.trailPts.splice(-2, 2);
     this.trailPts.length = Math.min(this.trailPts.length, N * 2);

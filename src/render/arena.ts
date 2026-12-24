@@ -33,7 +33,7 @@ function mudMaterial(): THREE.MeshStandardMaterial {
     for (let i = 0; i < 70; i++) {
       const px = Math.random() * s, py = Math.random() * s, r = 8 + Math.random() * 34;
       const g = x.createRadialGradient(px, py, 0, px, py, r);
-      g.addColorStop(0, 'rgba(20,20,20,0.95)'); g.addColorStop(0.7, 'rgba(40,40,40,0.7)'); g.addColorStop(1, 'rgba(216,216,216,0)');
+      g.addColorStop(0, 'rgba(118,118,118,0.9)'); g.addColorStop(0.7, 'rgba(140,140,140,0.6)'); g.addColorStop(1, 'rgba(216,216,216,0)');
       x.fillStyle = g; x.beginPath(); x.ellipse(px, py, r, r * 0.6, Math.random() * 3, 0, 7); x.fill();
     }
   });
@@ -42,7 +42,8 @@ function mudMaterial(): THREE.MeshStandardMaterial {
     for (let i = 0; i < 6000; i++) { const v = Math.random() < 0.5 ? 255 : 0; x.fillStyle = `rgba(${v},${v},${v},${Math.random() * 0.12})`; x.beginPath(); x.arc(Math.random() * s, Math.random() * s, 1 + Math.random() * 7, 0, 7); x.fill(); }
   });
   const tex = (c: HTMLCanvasElement, srgb: boolean) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
-  return new THREE.MeshStandardMaterial({ map: tex(col, true), roughnessMap: tex(rough, false), bumpMap: tex(bump, false), bumpScale: 1.2, roughness: 1, metalness: 0.05 });
+  // Low specular: the sun sits near the horizon, and full-strength glare off wet mud burns the picture out.
+  return new THREE.MeshPhysicalMaterial({ map: tex(col, true), roughnessMap: tex(rough, false), bumpMap: tex(bump, false), bumpScale: 1.2, roughness: 1, metalness: 0, specularIntensity: 0.35 });
 }
 
 function skyDome(): THREE.Mesh {
@@ -117,12 +118,12 @@ export class Arena {
       ground.rotation.x = -Math.PI / 2; ground.position.y = -2; envScene.add(ground);
       const pm = new THREE.PMREMGenerator(renderer);
       scene.environment = pm.fromScene(envScene, 0.04, 1, 300).texture;
-      scene.environmentIntensity = 2.2;
+      scene.environmentIntensity = 1.8;
       pm.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0x9fb0c8, 0x4a3a2a, 1.7);
-    this.sun = new THREE.DirectionalLight(0xffd2a4, 4.6);
+    const hemi = new THREE.HemisphereLight(0x9fb0c8, 0x4a3d30, 1.9);
+    this.sun = new THREE.DirectionalLight(0xffd2a4, 3.6);
     this.sun.position.set(-26, 11, -22);
     this.sun.castShadow = quality === 'high';
     const sc = this.sun.shadow.camera;

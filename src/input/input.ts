@@ -37,6 +37,8 @@ export class Input {
   private flickT = 0;
   private lockLost = 0;
   private botT = 0;
+  /** The browser refused pointer lock (some embeds do): steer with the bare pointer instead of not at all. */
+  private free = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -48,23 +50,24 @@ export class Input {
     window.addEventListener('keyup', (e) => { const a = BINDINGS[e.code]; if (a) this.held.delete(a); });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.enabled) return;
-      if (document.pointerLockElement !== canvas) { this.grab(); return; }
+      if (document.pointerLockElement !== canvas) { this.grab(); if (!this.free) return; }
       const a = BINDINGS[`Mouse${e.button}`]; if (a) this.press(a);
       e.preventDefault();
     });
     window.addEventListener('mouseup', (e) => { const a = BINDINGS[`Mouse${e.button}`]; if (a) this.held.delete(a); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== canvas || !this.enabled) return;
+      if ((document.pointerLockElement !== canvas && !this.free) || !this.enabled) return;
       const s = 0.0024 * this.sensitivity;
       if (this.lock) { this.flick += e.movementX; this.flickT = 0.18; }
       else this.yaw -= e.movementX * s;
       this.pitch = Math.max(-0.2, Math.min(1.05, this.pitch + e.movementY * s));
     });
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement === canvas) this.free = false; });
     window.addEventListener('blur', () => this.held.clear());
   }
 
-  grab(): void { try { const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* headless or denied */ } }
+  grab(): void { try { const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => { this.free = true; }); } catch { this.free = true; } }
   release(): void { if (document.pointerLockElement) document.exitPointerLock(); this.held.clear(); }
 
   private press(a: Action): void {

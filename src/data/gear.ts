@@ -1,13 +1,15 @@
 import type { ArmourPieceDef, KitDef, WeaponDef } from '../sim/types';
 
 export const WEAPONS: Record<string, WeaponDef> = Object.fromEntries(([
-  { id: 'armingSword', name: 'Arming sword', damage: 30, type: 'cut', reach: 1.55, weight: 1.2, model: 'sword' },
-  { id: 'club', name: 'Club', damage: 9, type: 'blunt', reach: 1.15, weight: 1.5, model: 'club' },
-  { id: 'rake', name: 'Rake', damage: 8, type: 'pierce', reach: 1.5, weight: 1.6, twoHanded: true, model: 'rake' },
-  { id: 'fryingPan', name: 'Frying pan', damage: 8, type: 'blunt', reach: 1.0, weight: 1.8, model: 'pan' },
-  { id: 'rollingPin', name: 'Rolling pin', damage: 7, type: 'blunt', reach: 0.95, weight: 0.9, model: 'pin' },
-  { id: 'pitchfork', name: 'Pitchfork', damage: 12, type: 'pierce', reach: 2.25, weight: 2, twoHanded: true, model: 'pitchfork' },
-  { id: 'fellingAxe', name: 'Felling axe', damage: 22, type: 'cut', reach: 1.5, weight: 2.4, twoHanded: true, model: 'axe' },
+  { id: 'armingSword', name: 'Arming sword', damage: 30, type: 'cut', reach: 1.55, weight: 1.2, model: 'ArmingSword' },
+  { id: 'club', name: 'Club', damage: 9, type: 'blunt', reach: 1.15, weight: 1.5, model: 'Cudgel' },
+  { id: 'rake', name: 'Rake', damage: 8, type: 'pierce', reach: 1.5, weight: 1.6, twoHanded: true, model: 'Rake' },
+  { id: 'fryingPan', name: 'Frying pan', damage: 8, type: 'blunt', reach: 1.0, weight: 1.8, model: 'FryingPan' },
+  { id: 'rollingPin', name: 'Rolling pin', damage: 7, type: 'blunt', reach: 0.95, weight: 0.9, model: 'RollingPin' },
+  { id: 'sickle', name: 'Sickle', damage: 9, type: 'cut', reach: 1.05, weight: 0.8, model: 'Sickle' },
+  { id: 'cleaver', name: 'Cleaver', damage: 10, type: 'cut', reach: 0.95, weight: 1, model: 'Cleaver' },
+  { id: 'pitchfork', name: 'Pitchfork', damage: 12, type: 'pierce', reach: 2.25, weight: 2, twoHanded: true, model: 'Pitchfork' },
+  { id: 'fellingAxe', name: 'Felling axe', damage: 22, type: 'cut', reach: 1.5, weight: 2.4, twoHanded: true, model: 'FellingAxe' },
 ] as WeaponDef[]).map((w) => [w.id, w]));
 
 const mail = { cut: 0.7, blunt: 0.25, pierce: 0.45 };
