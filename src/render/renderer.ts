@@ -10,6 +10,7 @@ import type { Fighter, Limb, SimEvent, Zone } from '../sim/types';
 import type { World } from '../sim/world';
 import { Arena } from './arena';
 import { BOSS_LOOK } from './folk';
+import { SUN } from './scenery/air';
 import { Gore, type GoreLevel } from './gore';
 import { LIMB_LEN, Rig } from './rig';
 
@@ -24,14 +25,20 @@ interface Glint { s: THREE.Sprite; t: number }
 
 /** Final grade: desaturated earth tones where blood stays saturated, vignette, grain, hurt flash. */
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, hurt: { value: 0 }, vig: { value: 0.55 }, low: { value: 0 }, focus: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, hurt: { value: 0 }, vig: { value: 0.55 }, low: { value: 0 }, focus: { value: 0 }, sun: { value: new THREE.Vector3() } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float time, hurt, vig, low, focus; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float time, hurt, vig, low, focus; uniform vec3 sun; varying vec2 vUv;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec2 c = vUv - 0.5;
       float ab = (hurt * 0.006 + focus * 0.003) * dot(c, c) * 4.0;
       vec3 col = vec3(texture2D(tDiffuse, vUv + c * ab).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - c * ab).b);
+      // Shafts of light: smear the bright sky away from the sun. Only when it is in view.
+      if (sun.z > 0.01) {
+        vec2 to = (sun.xy - vUv) * 0.075; vec2 p = vUv + to * h(vUv * 531.0 + time); float shaft = 0.0;
+        for (int i = 0; i < 10; i++) { vec3 s = texture2D(tDiffuse, p).rgb; shaft += clamp(dot(s, vec3(0.4, 0.4, 0.2)) - 0.30, 0.0, 0.8) * (1.0 - float(i) * 0.07); p += to; }
+        col += vec3(1.0, 0.62, 0.34) * shaft * 0.055 * sun.z * smoothstep(1.1, 0.1, length((sun.xy - vUv) * vec2(1.6, 1.0)));
+      }
       float l = dot(col, vec3(0.299, 0.587, 0.114));
       // How "blood red" is this pixel? Keep those, drain the rest.
       float red = smoothstep(0.06, 0.3, col.r - max(col.g, col.b) * 1.25);
@@ -39,11 +46,11 @@ const GradeShader = {
       float keep = max(red, fire * 0.8);
       col = mix(mix(vec3(l), col, 0.42), col * vec3(1.04, 0.92, 0.92), keep);
       col = mix(col, col * vec3(1.02, 0.99, 0.93), 0.6);
-      col = (col - 0.5) * 1.06 + 0.5;
+      col = (col - 0.18) * 1.06 + 0.18;
       float r = length(c * vec2(1.0, 0.82));
       col *= 1.0 - smoothstep(0.32, 0.95, r) * (vig + focus * 0.35);
       col = mix(col, vec3(0.32, 0.0, 0.0), smoothstep(0.25, 0.8, r) * (hurt * 0.55 + low * (0.25 + 0.1 * sin(time * 5.0))));
-      col += (h(vUv * 800.0 + time) - 0.5) * 0.035;
+      col += (h(vUv * 800.0 + time) - 0.5) * (0.004 + 0.05 * min(l, 0.4));
       gl_FragColor = vec4(max(col, 0.0), 1.0);
     }`,
 };
@@ -86,6 +93,7 @@ export class GameRenderer {
   private hurt = 0;
   private fin = 0;
   private time = 0;
+  private sunAt = new THREE.Vector3();
   private menuAngle = 0;
   private flash: THREE.PointLight;
   /** A different village every visit. */
@@ -348,6 +356,10 @@ export class GameRenderer {
       u.low.value = k.hp < k.maxHp * 0.3 && k.state !== 'dead' ? 1 : 0;
       // Closed helms narrow the view.
       u.vig.value = world.kitId === 'plate' ? 0.9 : 0.55;
+      // Where the sun is on screen, and how squarely the camera faces it.
+      const facing = this.camera.getWorldDirection(this.sunAt).dot(SUN);
+      this.sunAt.copy(SUN).multiplyScalar(100).add(this.camera.position).project(this.camera);
+      (u.sun.value as THREE.Vector3).set(this.sunAt.x * 0.5 + 0.5, this.sunAt.y * 0.5 + 0.5, THREE.MathUtils.smoothstep(facing, 0.35, 0.8));
       this.composer!.render(dt);
     } else this.three.render(this.scene, this.camera);
   }
