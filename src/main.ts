@@ -3,17 +3,20 @@ import '@fontsource/im-fell-english';
 import '@fontsource/im-fell-english/400-italic.css';
 import './ui/style.css';
 import { GameAudio } from './audio/audio';
+import { KITS } from './data/gear';
 import { TUNING } from './data/tuning';
 import { BOSSES } from './data/bosses';
 import { BOSS_WAVES } from './data/waves';
+import { Forge } from './forge';
 import { Input } from './input/input';
 import { loadLibrary } from './render/assets';
 import { GameRenderer } from './render/renderer';
 import { loadSave, writeSave } from './save/save';
+import { noWork } from './sim/forge';
 import { World } from './sim/world';
 import { UI } from './ui/ui';
 
-type Mode = 'title' | 'playing' | 'paused' | 'panel';
+type Mode = 'title' | 'playing' | 'paused' | 'panel' | 'forge';
 const DT = 1 / TUNING.tickRate;
 
 async function boot(): Promise<void> {
@@ -44,10 +47,13 @@ async function boot(): Promise<void> {
   };
   const persist = () => { save.gold = world.gold; if (world.duel) { writeSave(save); return; } save.bestWave = Math.max(save.bestWave, world.wave.index + (world.wave.phase === 'cleared' || world.wave.phase === 'victory' ? 1 : 0)); save.kit = world.kitId; writeSave(save); };
 
+  /** This wave is behind him for good: carry on from the next one, with the sword as it is now. */
+  const commit = () => { save.wave = world.wave.index + 1; save.forge = { ...save.forge, [KITS[world.kitId].weapon]: world.forge }; };
+
   const setMode = (m: Mode) => {
     mode = m;
     input.enabled = m === 'playing';
-    ui.showHud(m !== 'title');
+    ui.showHud(m !== 'title' && m !== 'forge');
     if (m === 'playing') { ui.clearScreen(); if (!input.autoplay) input.grab(); } else input.release();
     audio.setMusic(m === 'title' ? 'menu' : world.wave.phase === 'fight' || world.wave.phase === 'intro' ? 'fight' : 'menu');
   };
@@ -59,6 +65,7 @@ async function boot(): Promise<void> {
       world = new World((Date.now() % 100000) + 1);
       if (save.kit !== 'mail') world.applyKit(world.knight, save.kit);
       world.gold = gold;
+      if (from > 0 || duel) world.setForge(save.forge[KITS[world.kitId].weapon] ?? noWork());
       world.duel = duel;
       if (from > 0) { world.events.length = 0; world.startWave(from); }
       renderer.clearField();
@@ -67,8 +74,9 @@ async function boot(): Promise<void> {
     },
     resume() { audio.start(); applySettings(); if (mode === 'paused') setMode('playing'); else { setMode('title'); ui.title(); } },
     quit() { persist(); setMode('title'); ui.title(); },
-    next() { save.wave = world.wave.index + 1; world.nextWave(); persist(); setMode('playing'); },
+    next() { commit(); world.nextWave(); persist(); setMode('playing'); },
     retry() { world.retryWave(); input.lock = 0; setMode('playing'); },
+    forge() { goToForge(); },
     settings() { audio.start(); ui.pause(false, applySettings); },
     debug(cmd, arg) {
       world.cheats.invincible = ui.flags.invincible; input.autoplay = ui.flags.autoplay;
@@ -81,13 +89,22 @@ async function boot(): Promise<void> {
       if (cmd === 'wrath') world.knight.wrath = TUNING.wrath.max;
       if (cmd === 'kit') world.applyKit(world.knight, world.kitId === 'mail' ? 'plate' : 'mail');
       if (cmd === 'clear') renderer.clearField();
+      if (cmd === 'forge') { world.debugClear(); if (world.wave.phase === 'cleared') goToForge(); }
     },
   }, save);
+
+  const forge = new Forge(renderer, audio, {
+    worked() { commit(); persist(); },
+    back() { if (world.summary) { setMode('panel'); ui.cleared(world); } else ui.on.next(); },
+    next() { ui.on.next(); },
+  });
+  const goToForge = () => { setMode('forge'); ui.clearScreen(); forge.open(world); };
 
   input.onAction = (a) => {
     if (a === 'debug') ui.toggleDebug();
     if (a === 'lock' && mode === 'playing') input.toggleLock(world);
     if (a === 'pause') {
+      if (mode === 'forge') forge.pause();
       if (mode === 'playing') { setMode('paused'); ui.pause(true, applySettings); }
       else if (mode === 'paused') { applySettings(); setMode('playing'); }
     }
@@ -96,10 +113,13 @@ async function boot(): Promise<void> {
   document.addEventListener('pointerlockchange', () => {
     if (!document.pointerLockElement && mode === 'playing' && !input.autoplay && !ui.debugOpen) { setMode('paused'); ui.pause(true, applySettings); }
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'playing') { setMode('paused'); ui.pause(true, applySettings); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'forge') forge.pause(true); if (document.hidden && mode === 'playing') { setMode('paused'); ui.pause(true, applySettings); } });
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Enter' || mode !== 'panel') return;
-    if (world.wave.phase === 'cleared') (document.querySelector('#next') as HTMLElement | null)?.click();
+    if (e.code !== 'Enter' || e.repeat) return;
+    if (mode === 'forge') { e.preventDefault(); forge.enter(); }
+    if (mode !== 'panel') return;
+    e.preventDefault(); // or a focused button would be pressed as well
+    if (world.wave.phase === 'cleared') (document.querySelector('#forge, #next') as HTMLElement | null)?.click();
     else if (world.wave.phase === 'dead') (document.querySelector('#retry') as HTMLElement | null)?.click();
   });
 
@@ -116,7 +136,9 @@ async function boot(): Promise<void> {
     if (params.has('invincible')) world.cheats.invincible = ui.flags.invincible = true;
     setMode('playing');
   }
-  const hook = { get world() { return world; }, ui, input, renderer, get mode() { return mode; }, timeScale: 1 };
+  // ?forge=N opens the smithy as if wave N had just been won.
+  if (params.has('forge')) { world.debugSkipTo(+params.get('forge')! - 1); world.debugClear(); if (world.wave.phase === 'cleared') goToForge(); }
+  const hook = { forge, audio, get world() { return world; }, ui, input, renderer, get mode() { return mode; }, timeScale: 1 };
   (window as unknown as Record<string, unknown>).__game = hook;
 
   function frame(now: number): void {
@@ -125,6 +147,11 @@ async function boot(): Promise<void> {
     frames++; fpsT += dt;
     if (fpsT >= 0.5) { ui.fps = frames / fpsT; frames = 0; fpsT = 0; }
 
+    if (mode === 'forge') {
+      forge.frame(dt); audio.update(dt, null, false);
+      requestAnimationFrame(frame);
+      return;
+    }
     let advanced = 0;
     if (mode === 'playing') {
       input.update(world, dt);

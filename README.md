@@ -2,7 +2,7 @@
 
 A browser game: a medieval knight against escalating waves of angry peasants. Grim world, dry jokes.
 
-This is **Milestone 1 (playable core)** of the brief plus its first three boss knights: one arena, one polished moveset (one-handed weapon and shield), soft targeting and lock-on, three peasant types, eleven waves across three tales, a boss at the end of each tale, HUD, saving. The armoury, Smithy and the rest come in later milestones.
+This is **Milestone 1 (playable core)** of the brief plus its first three boss knights: one arena, one polished moveset (one-handed weapon and shield), soft targeting and lock-on, three peasant types, eleven waves across three tales, a boss at the end of each tale, HUD, saving. Between waves the Smithy offers a rhythm game that improves the sword. The armoury, repairs and the rest come in later milestones.
 
 ## Run, test, build
 
@@ -47,7 +47,19 @@ Combos: light-light-light, light-light-heavy (sweep), light-heavy (armour-breake
 
 To fight a boss without playing up to him, pick him under **Duel a knight** on the title screen, or add `?boss=1`, `2` or `3` to the URL. Duels do not change your saved wave.
 
-The debug panel can skip to a wave, add gold, toggle invincibility, show hitboxes and targeting scores, spawn peasants (including a crowd of 40 for performance checks), swap between the mail and plate kits, and run an autoplay bot.
+### At the forge
+
+After every wave that has another behind it, **To the forge** opens the Smithy. Billets ride down a chute in time with a tune. Strike each one as it reaches the anvil, the way its mark points.
+
+| | Blue, eight-sided | Orange, square |
+| --- | --- | --- |
+| Mouse | swing through it along the mark | the same |
+| Keyboard | W A S D | arrow keys |
+| Gamepad | left stick or D-pad | right stick or face buttons |
+
+Better timing means better work. Work fills five forge levels, and each level is a choice of more damage, faster swings or heavier blows. Every heat also leaves a fresh edge: extra damage in the next fight only. Add `?forge=4` to the URL to go straight there as if wave 4 had just been won.
+
+The debug panel can skip to a wave, win it and go to the forge, add gold, toggle invincibility, show hitboxes and targeting scores, spawn peasants (including a crowd of 40 for performance checks), swap between the mail and plate kits, and run an autoplay bot.
 
 ## Engine choice
 
@@ -64,6 +76,7 @@ src/
     ai.ts         peasant brain; outputs Commands
     bossai.ts     boss knight brain; outputs Commands
     waves.ts      deterministic wave generation
+    forge.ts      what forging does to a weapon; the rhythm game's billets, timing and scoring
   data/     Everything tunable: moves, gear, peasants, bosses, waves, names, barks, tuning numbers
   input/    Devices -> actions -> Command. The only place keys and buttons are read
   render/   Scene, camera, gore, post-processing, and the characters:
@@ -76,6 +89,7 @@ src/
     clips.ts      animation clips, sampled and blended
     rig.ts        turns a fighter's sim state into a pose, clip by clip
     ragdoll.ts    falling bodies
+    smithy.ts     the forge: its room, billets, hammers and sparks
   ui/       DOM overlay: title, HUD, barks, panels, debug
   audio/    Web Audio effects and placeholder music
   save/     localStorage
@@ -110,6 +124,8 @@ It writes `public/models/` (about 25 MB in, 13 MB out). Positions stay full prec
 
 **Scenery.** `src/render/scenery/square.ts` holds what is inside the palisade, `village.ts` what is beyond it. Add pieces with the `Kit` helpers (`beam`, `log`, `box`, `slab`, `rock`); every piece of one material is merged into one mesh, so more pieces do not mean more draw calls. Anything solid that fighters could walk into also needs an entry in `World.obstacles` and `CAM_BLOCKERS` (`src/render/renderer.ts`); `tests/scenery.test.ts` fails if something tall stands in open ground.
 
+**A forge tune.** Add a `SongDef` to `SONGS` in `src/data/forge.ts`: a tempo, four-bar phrases of eighth notes and the order they come in. The band's parts and the billets are worked out from the tune, and there is one tune per tale. Timing windows, grades, level costs and what each upgrade does are in the same file.
+
 **Jokes.** Names, barks, death lines and finisher captions are all in `src/data/text.ts` and `src/data/moves.ts`.
 
 **A boss knight.**
@@ -125,7 +141,7 @@ It writes `public/models/` (about 25 MB in, 13 MB out). Positions stay full prec
 { "menu": ["court.ogg"], "fight": ["bard1.ogg", "bard2.ogg"] }
 ```
 
-While the lists are empty, synthesised placeholder loops play.
+While the lists are empty, synthesised placeholder loops play. The forge always plays its own tune, because the billets follow it.
 
 ## Decisions
 
@@ -148,7 +164,13 @@ Calls made where the brief was silent or contradicted itself.
 - **Hit-stop lives in the simulation** (as frozen ticks) so it stays deterministic.
 - **Only cuts sever limbs.** Blunt and pierce damage the limb and the health bar but leave it attached.
 - **The knight's limbs can be lost too.** Losing the sword arm drops the sword; losing a leg leaves him fighting from his knees. Limbs are sewn back on between waves, and armour is patched to 40%.
-- **Health is restored between waves.** With no Smithy yet, this keeps Milestone 1 fair. Armour damage carries over.
+- **The Smithy is a rhythm game, and skill is its currency.** The brief buys upgrades with blacksmith points. Here the quality of the forging pays instead: five levels per weapon as in the brief, but no second purse. The brief's durability upgrade became "Stiffen the spine" (stagger and armour damage), because weapons do not wear out yet.
+- **A bad heat is a small gain, never a loss**, and there is one finished heat per wave. Leaving halfway wastes the heat but not the visit.
+- **The fresh edge lasts until the next victory**, so it survives a retry. The last wave has no forge, because nothing follows it.
+- **"Start again" starts with a plain sword**, as it does with an empty purse. The old sword stays saved until the new run's first wave is behind you. Duels use the saved sword.
+- **The sound card keeps the forge's time.** Billets, strikes and music are all placed by the audio clock, less its reported delay. Strikes are judged at the moment of the key press or mouse movement, not at the next frame.
+- **One mouse can play every billet.** Pairs always lie along one swing, and the two hands differ by shape as well as colour.
+- **Health is restored between waves.** Until the Smithy does repairs, this keeps Milestone 1 fair. Armour damage carries over.
 - **Block has a second binding** (Ctrl and the mouse side button) because Q shares a finger with A.
 - **Gamepad lock-on fires on release of R3**, so L3 + R3 stays free for Bloodrage.
 - **Farmhands cost half an attack token**, which is how "gangs up" is implemented.
@@ -171,12 +193,13 @@ Calls made where the brief was silent or contradicted itself.
 - Arena, weather, fires, gore (sprays, pooling decals, severed limbs with physics, blood building up on clothes and armour), gore level setting.
 - HUD with paper doll, off-screen threat markers, target plate, combo counter; title, pause and settings screens; saving.
 - Blender characters: knight in mail or plate, five peasant bodies with mixed clothes, heads and tools, authored animation, limbs and armour that come off.
-- Debug panel and 31 unit tests.
+- Debug panel and unit tests.
 
 **Rough**
 
 - Boss difficulty was set with a scripted player only: a careful one beat Sir Vival and Sir Render most of the time and Sir Loin a little over half. The brief's boss rewards (named items and traits) wait for the armoury.
 - Feel has only been checked by automated runs and screenshots in a headless browser. That includes real key and mouse input, dying and retrying, and finishing wave 5, but no person has played this version yet. The targeting acceptance test (9 in 10 intended hits in a crowd of 20+) and the frame-rate target need a human on real hardware.
+- The forge has been played only by scripts, with keys and with a mouse path. How hard it feels, whether the timing windows are fair, and how the upgrades change the balance of later waves all need a person. Gamepad and touch at the forge are untested.
 - Sound is still synthesised placeholder. Cloth has no motion of its own.
 - Ragdolls do not collide with other corpses (only with the ground, the square's furniture and loose limbs), so bodies can overlap in a pile.
 - The knight has no roll animation for a light kit; no light kit exists yet, so nothing uses it.

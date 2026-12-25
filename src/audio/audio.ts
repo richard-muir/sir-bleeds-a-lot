@@ -7,16 +7,16 @@ import type { World } from '../sim/world';
 // no files, the placeholder loops below play instead.
 
 export class GameAudio {
-  private ctx: AudioContext | null = null;
+  ctx: AudioContext | null = null;
   private master!: GainNode;
-  private sfx!: GainNode;
-  private musicBus!: GainNode;
+  sfx!: GainNode;
+  musicBus!: GainNode;
   private menuGain!: GainNode;
   private fightGain!: GainNode;
   private noise!: AudioBuffer;
   private volume = 0.8;
   private musicVol = 0.5;
-  private mode: 'menu' | 'fight' = 'menu';
+  private mode: 'menu' | 'fight' | 'forge' = 'menu';
   private nextBeat = 0;
   private beat = 0;
   private riff = 0;
@@ -62,12 +62,17 @@ export class GameAudio {
     if (this.current) this.current.volume = volume * music;
   }
 
-  /** Crossfade between the menu track and a randomly chosen fight track. */
-  setMusic(mode: 'menu' | 'fight', force = false): void {
+  /** Crossfade between the menu track and a randomly chosen fight track. The forge brings its own tune, so there both fall silent. */
+  setMusic(mode: 'menu' | 'fight' | 'forge', force = false): void {
     if (mode === this.mode && !force) return;
     this.mode = mode;
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
+    if (mode === 'forge') {
+      this.current?.pause(); this.current = null;
+      this.menuGain.gain.setTargetAtTime(0, t, 0.2); this.fightGain.gain.setTargetAtTime(0, t, 0.2);
+      return;
+    }
     const pool = this.files[mode];
     if (pool.length) { // real files
       const next = pool[Math.floor(Math.random() * pool.length)], prev = this.current;
@@ -89,7 +94,7 @@ export class GameAudio {
     g.gain.linearRampToValueAtTime(peak, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
   }
-  private burst(type: BiquadFilterType, f0: number, f1: number, q: number, peak: number, attack: number, decay: number, out: AudioNode = this.sfx, at = 0): void {
+  burst(type: BiquadFilterType, f0: number, f1: number, q: number, peak: number, attack: number, decay: number, out: AudioNode = this.sfx, at = 0): void {
     const c = this.ctx!, t = c.currentTime + at;
     const s = c.createBufferSource(); s.buffer = this.noise; s.loopStart = Math.random(); s.loop = true;
     const f = c.createBiquadFilter(); f.type = type; f.Q.value = q;
@@ -98,7 +103,7 @@ export class GameAudio {
     s.connect(f); f.connect(g); g.connect(out);
     s.start(t, Math.random()); s.stop(t + attack + decay + 0.05);
   }
-  private tone(type: OscillatorType, f0: number, f1: number, peak: number, attack: number, decay: number, out: AudioNode = this.sfx, at = 0): void {
+  tone(type: OscillatorType, f0: number, f1: number, peak: number, attack: number, decay: number, out: AudioNode = this.sfx, at = 0): void {
     const c = this.ctx!, t = c.currentTime + at;
     const o = c.createOscillator(); o.type = type;
     o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + attack + decay);
@@ -189,11 +194,11 @@ export class GameAudio {
     this.ambT -= dt;
     if (this.ambT <= 0) { this.ambT = 6 + Math.random() * 12; if (Math.random() < 0.75) this.caw(); else this.bell(this.sfx, 0.035); }
   }
-  private pluck(freq: number, vol: number, out: AudioNode, at: number): void {
+  pluck(freq: number, vol: number, out: AudioNode, at: number): void {
     this.tone('triangle', freq, freq, vol, 0.004, 0.9, out, at);
     this.tone('sine', freq * 2, freq * 2, vol * 0.3, 0.004, 0.4, out, at);
   }
-  private reed(freq: number, out: AudioNode, at: number): void {
+  reed(freq: number, out: AudioNode, at: number): void {
     const c = this.ctx!, t = c.currentTime + at;
     const o = c.createOscillator(); o.type = 'square'; o.frequency.value = freq;
     const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 1.5;
