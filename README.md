@@ -30,7 +30,7 @@ For Netlify or similar: build command `npm run build`, publish directory `dist`.
 
 | Action | Keyboard and mouse | Gamepad |
 | --- | --- | --- |
-| Move / look | WASD / mouse | Left stick / right stick |
+| Move / look | WASD / mouse or arrow keys | Left stick / right stick |
 | Light attack | Left click | R1 |
 | Heavy attack (hold to charge) | Right click | R2 |
 | Block (tap just before a hit to parry) | Q, Ctrl or mouse side button | L1 |
@@ -39,7 +39,7 @@ For Netlify or similar: build command `npm run build`, publish directory `dist`.
 | Shield charge (one bar of Wrath) | R | Triangle |
 | Finisher | F | Cross |
 | Sprint | Shift | L3 |
-| Lock on (flick to switch target) | Tab | R3 |
+| Lock on (flick, or tap left or right arrow, to switch target) | Tab | R3 |
 | Pause | Esc or P | Start |
 | Debug panel | ` (backquote) | |
 
@@ -173,6 +173,7 @@ Calls made where the brief was silent or contradicted itself.
 - **The sound card keeps the forge's time.** Billets, strikes and music are all placed by the audio clock, less its reported delay. Strikes are judged at the moment of the key press or mouse movement, not at the next frame.
 - **One mouse can play every billet.** Pairs always lie along one swing, and the two hands differ by shape as well as colour.
 - **Health is restored between waves.** Until the Smithy does repairs, this keeps Milestone 1 fair. Armour damage carries over.
+- **The arrow keys turn the camera**, rather than doubling WASD, because many laptops ignore the trackpad while a key is held. No web page can switch that off.
 - **Block has a second binding** (Ctrl and the mouse side button) because Q shares a finger with A.
 - **Gamepad lock-on fires on release of R3**, so L3 + R3 stays free for Bloodrage.
 - **Farmhands cost half an attack token**, which is how "gangs up" is implemented.

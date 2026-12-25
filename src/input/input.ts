@@ -7,11 +7,14 @@ import type { World } from '../sim/world';
 // actions, and the simulation sees only Commands. Touch controls (Milestone 5) plug in
 // as one more source that sets the same actions.
 
-export type Action = 'up' | 'down' | 'left' | 'right' | 'light' | 'heavy' | 'block' | 'dodge' | 'kick' | 'special' | 'finish' | 'sprint' | 'lock' | 'pause' | 'debug';
+export type Action = 'up' | 'down' | 'left' | 'right' | 'light' | 'heavy' | 'block' | 'dodge' | 'kick' | 'special' | 'finish' | 'sprint' | 'lock' | 'pause' | 'debug'
+  | 'lookUp' | 'lookDown' | 'lookLeft' | 'lookRight';
 
 /** Default bindings. Key rebinding (Milestone 4) only needs to edit this table. */
 export const BINDINGS: Record<string, Action> = {
-  KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right', 
+  // Many laptops ignore the trackpad while a key is held, so the camera needs keys of its own.
+  ArrowUp: 'lookUp', ArrowDown: 'lookDown', ArrowLeft: 'lookLeft', ArrowRight: 'lookRight',
   Mouse0: 'light', Mouse2: 'heavy', KeyQ: 'block', Mouse3: 'block', ControlLeft: 'block', Space: 'dodge', KeyE: 'kick', KeyR: 'special', KeyF: 'finish',
   ShiftLeft: 'sprint', ShiftRight: 'sprint', Tab: 'lock', Escape: 'pause', Backquote: 'debug', KeyP: 'pause',
 };
@@ -19,6 +22,9 @@ export const BINDINGS: Record<string, Action> = {
 // Cross finisher, L3 sprint, R3 lock-on (on release, so L3+R3 stays free for Bloodrage later).
 const PAD: [number, Action][] = [[5, 'light'], [7, 'heavy'], [4, 'block'], [1, 'dodge'], [2, 'kick'], [3, 'special'], [0, 'finish'], [10, 'sprint'], [11, 'lock'], [9, 'pause']];
 const BTN_OF: Partial<Record<Action, number>> = { light: BTN.LIGHT, heavy: BTN.HEAVY, block: BTN.BLOCK, dodge: BTN.DODGE, kick: BTN.KICK, special: BTN.SPECIAL, finish: BTN.FINISH, sprint: BTN.SPRINT };
+
+/** Camera speed on the arrow keys, radians a second at sensitivity 1, and how quickly it gets there (so a tap is a nudge). */
+const KEY_YAW = 2.6, KEY_PITCH = 1.3, KEY_EASE = 14;
 
 export class Input {
   yaw = 0;
@@ -35,6 +41,8 @@ export class Input {
   private taps = 0;
   private flick = 0;
   private flickT = 0;
+  private keyYaw = 0;
+  private keyPitch = 0;
   private lockLost = 0;
   private botT = 0;
   /** The browser refused pointer lock (some embeds do): steer with the bare pointer instead of not at all. */
@@ -73,7 +81,19 @@ export class Input {
   private press(a: Action): void {
     this.held.add(a);
     const b = BTN_OF[a]; if (b && this.enabled) this.taps |= b;
+    // Locked on, a tap to the side switches target, as a flick of the mouse does.
+    if (this.lock && this.enabled && (a === 'lookLeft' || a === 'lookRight')) { this.flick = a === 'lookRight' ? 200 : -200; this.flickT = 0.18; }
     this.onAction(a);
+  }
+
+  /** Turn the camera with the arrow keys. */
+  private keyLook(dt: number): void {
+    const on = (a: Action) => (this.held.has(a) ? 1 : 0), ease = 1 - Math.exp(-KEY_EASE * dt);
+    this.keyYaw += (on('lookLeft') - on('lookRight') - this.keyYaw) * ease;
+    this.keyPitch += (on('lookDown') - on('lookUp') - this.keyPitch) * ease;
+    if (this.lock) return; // the lock steers
+    this.yaw += this.keyYaw * KEY_YAW * this.sensitivity * dt;
+    this.pitch = Math.max(-0.2, Math.min(1.05, this.pitch + this.keyPitch * KEY_PITCH * this.sensitivity * dt));
   }
 
   private pollPad(dt: number): { x: number; y: number } {
@@ -118,6 +138,7 @@ export class Input {
   /** Per-frame upkeep: gamepad, lock-on tracking and target switching. */
   update(world: World, dt: number): void {
     this.pollPad(dt);
+    this.keyLook(dt);
     const k = world.knight;
     if (this.lock) {
       const t = world.get(this.lock);
