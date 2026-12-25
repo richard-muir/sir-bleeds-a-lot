@@ -56,6 +56,6 @@ export function skyDome(cloud: THREE.Texture, time: THREE.IUniform<number>): THR
       }`,
   });
   const o = new THREE.Mesh(new THREE.SphereGeometry(180, 32, 20), m);
-  o.renderOrder = -10; o.frustumCulled = false;
+  o.renderOrder = 2; o.frustumCulled = false; // last of the solid things: see arena.ts
   return o;
 }

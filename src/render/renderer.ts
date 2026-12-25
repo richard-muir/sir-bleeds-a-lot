@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -12,6 +11,8 @@ import { Arena } from './arena';
 import { BOSS_LOOK } from './folk';
 import { SUN } from './scenery/air';
 import { Gore, type GoreLevel } from './gore';
+import { Governor } from './governor';
+import { PRESETS, type Preset, type Quality } from './quality';
 import { LIMB_LEN, Rig } from './rig';
 
 const ZONE_Y: Record<Zone, number> = { head: 1.62, torso: 1.2, armL: 1.25, armR: 1.25, legL: 0.55, legR: 0.55 };
@@ -22,8 +23,9 @@ const CAM_BLOCKERS = [{ x: 0, z: 0, r: 1.7, top: 3.05 }, { x: -7.5, z: 6, r: 1.9
 interface View { rig: Rig; f: Fighter; x: number; z: number; yaw: number; px: number; pz: number; vx: number; vz: number; kit?: string; sink: number; hitX: number; hitZ: number; hitHeavy: boolean }
 interface Spurt { view: View; limb: Limb; t: number }
 interface Glint { s: THREE.Sprite; t: number }
+const MAX_GLINTS = 12;
 
-/** Final grade: desaturated earth tones where blood stays saturated, vignette, grain, hurt flash. */
+/** Final grade: desaturated earth tones where blood stays saturated, vignette, grain, hurt flash. Also the tone map, to save a pass. */
 const GradeShader = {
   uniforms: { tDiffuse: { value: null }, time: { value: 0 }, hurt: { value: 0 }, vig: { value: 0.55 }, low: { value: 0 }, focus: { value: 0 }, sun: { value: new THREE.Vector3() } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -52,6 +54,8 @@ const GradeShader = {
       col = mix(col, vec3(0.32, 0.0, 0.0), smoothstep(0.25, 0.8, r) * (hurt * 0.55 + low * (0.25 + 0.1 * sin(time * 5.0))));
       col += (h(vUv * 800.0 + time) - 0.5) * (0.004 + 0.05 * min(l, 0.4));
       gl_FragColor = vec4(max(col, 0.0), 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }`,
 };
 
@@ -74,12 +78,17 @@ export class GameRenderer {
   camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
   private composer: EffectComposer | null = null;
   private grade: ShaderPass | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  readonly governor: Governor;
+  private preset: Preset;
+  private frames = 0;
   private arena: Arena;
   gore: Gore;
   private views = new Map<number, View>();
   private corpses: View[] = [];
   private spurts: Spurt[] = [];
   private glints: Glint[] = [];
+  private glintPool: THREE.Sprite[] = [];
   private glintTex = glintTexture();
   private ring: THREE.Mesh;
   private lockRing: THREE.Mesh;
@@ -98,17 +107,18 @@ export class GameRenderer {
   private flash: THREE.PointLight;
   /** A different village every visit. */
   private crowdSeed = (Math.random() * 1e9) | 0;
-  quality: 'low' | 'high';
 
-  constructor(canvas: HTMLCanvasElement, quality: 'low' | 'high') {
-    this.quality = quality;
-    this.three = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.three.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'high' ? 1.5 : 1));
-    this.three.shadowMap.enabled = quality === 'high';
+  constructor(canvas: HTMLCanvasElement, quality: Quality, rung = 0) {
+    const preset = (this.preset = PRESETS[quality]);
+    this.governor = new Governor(rung);
+    this.three = new THREE.WebGLRenderer({ canvas, antialias: !preset.post, // with post-processing the canvas only ever receives one flat quad
+      powerPreference: 'high-performance' });
+    this.three.shadowMap.enabled = preset.shadows > 0;
+    this.three.shadowMap.autoUpdate = false;
     this.three.shadowMap.type = THREE.PCFShadowMap;
     this.three.toneMapping = THREE.ACESFilmicToneMapping;
     this.three.toneMappingExposure = 1.15;
-    this.arena = new Arena(this.scene, quality, this.three);
+    this.arena = new Arena(this.scene, preset, this.three);
     this.gore = new Gore(this.scene);
 
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.44, 0.5, 28), new THREE.MeshBasicMaterial({ color: 0xd8d2c0, transparent: true, opacity: 0.3, depthWrite: false }));
@@ -126,12 +136,11 @@ export class GameRenderer {
     this.flash = new THREE.PointLight(0xfff0d0, 0, 8, 2);
     this.scene.add(this.ring, this.lockRing, this.trail, this.debug, this.flash);
 
-    if (quality === 'high') {
+    if (preset.post) {
       const c = (this.composer = new EffectComposer(this.three));
       c.addPass(new RenderPass(this.scene, this.camera));
-      c.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.55, 1.25));
+      c.addPass((this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.55, 1.25)));
       c.addPass((this.grade = new ShaderPass(GradeShader)));
-      c.addPass(new OutputPass());
     }
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -143,10 +152,51 @@ export class GameRenderer {
 
   resize(): void {
     const w = window.innerWidth, h = window.innerHeight;
-    this.three.setSize(w, h, false);
-    this.composer?.setSize(w, h);
+    const ratio = Math.min(window.devicePixelRatio, this.preset.pixelRatio) * this.governor.rung.scale;
+    this.three.setPixelRatio(ratio); this.three.setSize(w, h, false);
+    this.composer?.setPixelRatio(ratio); this.composer?.setSize(w, h);
+    if (this.bloom) this.bloom.enabled = this.governor.rung.bloom;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Tell the renderer how long the last frame really took, so it can trade sharpness for speed. */
+  pace(ms: number): boolean {
+    if (!this.governor.frame(ms)) return false;
+    this.resize();
+    return true;
+  }
+
+  /**
+   * Draw one of everybody and everything while the loading screen is still up, so that their shaders are
+   * ready. Otherwise each is compiled the first time it is seen, which is a visible hitch mid-fight.
+   */
+  async warmUp(): Promise<void> {
+    const looks = ['knight', 'mob', 'mob', 'farmhand', 'woodcutter', 'foreman', ...Object.keys(BOSS_LOOK)];
+    const rigs = looks.map((look, i) => {
+      const r = new Rig(look, look === 'knight' ? 'ArmingSword' : null, { seed: i * 7919, shield: look === 'knight' ? 'HeaterShield' : undefined });
+      r.root.position.set((i - looks.length / 2) * 0.8, 0, 0); r.setDetail(0, i % 2 === 0);
+      this.scene.add(r.root);
+      return r;
+    });
+    const glint = this.takeGlint(), limb = rigs[1].detachLimb('armL'); // a loose limb is drawn differently from one still attached
+    this.scene.add(glint); if (limb) this.scene.add(limb);
+    const marks = [this.ring, this.lockRing, this.trail], shown = marks.map((m) => m.visible);
+    for (const m of marks) m.visible = true;
+    this.camera.position.set(0, 1.5, 9); this.camera.lookAt(0, 1, 0); this.camera.updateMatrixWorld();
+    // Shaders differ between drawing to the screen and to a buffer, so compile for the one that will be used.
+    if (this.composer) this.three.setRenderTarget(this.composer.readBuffer);
+    try { await this.three.compileAsync(this.scene, this.camera); } finally { this.three.setRenderTarget(null); }
+    this.draw(0);
+    marks.forEach((m, i) => { m.visible = shown[i]; });
+    glint.removeFromParent(); this.glintPool.push(glint);
+    limb?.removeFromParent(); limb?.traverse((o) => { if (o.userData.owned) (o as THREE.Mesh).geometry.dispose(); });
+    for (const r of rigs) r.dispose();
+  }
+
+  private draw(dt: number): void {
+    this.three.shadowMap.needsUpdate = this.frames++ % Math.max(this.preset.shadowEvery, this.governor.rung.shadowEvery) === 0;
+    if (this.composer) this.composer.render(dt); else this.three.render(this.scene, this.camera);
   }
 
   // ---------------------------------------------------------------- views
@@ -158,6 +208,23 @@ export class GameRenderer {
     const v: View = { rig, f, x: f.x, z: f.z, yaw: f.facing, px: f.x, pz: f.z, vx: 0, vz: 0, kit, sink: 0, hitX: 0, hitZ: 1, hitHeavy: false };
     rig.root.position.set(f.x, 0, f.z); rig.root.rotation.y = f.facing;
     return v;
+  }
+
+  /** The close-up model goes to the nearest few, and to at most one newcomer a frame: building one takes a while. */
+  private pickDetail(): void {
+    const near: { rig: Rig; d: number; key: number }[] = [];
+    for (const { rig, x, z, f } of this.views.values()) {
+      if (rig.alwaysFull || rig.ragdoll || f.state === 'gone') continue;
+      const d = Math.hypot(x - this.camera.position.x, z - this.camera.position.z);
+      near.push({ rig, d, key: d - (rig.full ? 1 : 0) }); // whoever has it keeps it unless clearly further off
+    }
+    near.sort((a, b) => a.key - b.key);
+    let built = false;
+    near.forEach(({ rig, d }, i) => {
+      const allow = i < this.preset.detailed && (rig.hasFull || !built), had = rig.hasFull;
+      rig.setDetail(d, allow);
+      if (!had && rig.hasFull) built = true;
+    });
   }
 
   private syncViews(world: World, dt: number, lock: number): void {
@@ -187,10 +254,10 @@ export class GameRenderer {
       const tid = f.team === 1 ? (f.ai?.mode === 'flee' || f.ai?.mode === 'cower' ? 0 : world.knight.id) : lock || f.softTarget;
       const tv = tid ? this.views.get(tid) : undefined;
       v.rig.lookAt = tv ? (v.rig.lookAt ?? new THREE.Vector3()).set(tv.x, 1.6 * tv.rig.scale, tv.z) : null;
-      v.rig.setDetail(Math.hypot(v.x - this.camera.position.x, v.z - this.camera.position.z), this.quality === 'high');
       v.rig.update(f, dt, fwd, side);
       v.rig.setBlood(f.blood);
     }
+    this.pickDetail();
     for (const [id, v] of this.views) {
       if (live.has(id)) continue;
       this.views.delete(id);
@@ -296,8 +363,22 @@ export class GameRenderer {
     this.gore.addRagdoll(r);
   }
 
+  /**
+   * Glints are kept and reused. Throwing the last one away would also throw away its shader, to be compiled
+   * again at the next parry.
+   */
+  private takeGlint(): THREE.Sprite {
+    return this.glintPool.pop() ?? new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, transparent: true }));
+  }
+  private dropGlint(i: number): void {
+    const { s } = this.glints.splice(i, 1)[0];
+    s.removeFromParent(); this.glintPool.push(s);
+  }
+
   private glint(v: View, size: number, color: number, atHand = false): void {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex, color, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false }));
+    if (this.glints.length >= MAX_GLINTS) this.dropGlint(0);
+    const s = this.takeGlint();
+    s.material.color.set(color); s.material.opacity = 1; s.material.rotation = 0;
     const onShield = atHand && !!v.rig.shield;
     const p = new THREE.Vector3(0, onShield ? 0 : v.rig.tip * (atHand ? 0.35 : 0.8), 0);
     (onShield ? v.rig.shield! : v.rig.weapon ?? v.rig.bones.RightHand).localToWorld(p);
@@ -333,7 +414,7 @@ export class GameRenderer {
       g.t -= dt;
       g.s.material.opacity = Math.max(0, g.t / 0.32);
       g.s.material.rotation += dt * 3;
-      if (g.t <= 0) { g.s.removeFromParent(); g.s.material.dispose(); this.glints.splice(i, 1); }
+      if (g.t <= 0) this.dropGlint(i);
     }
     this.flash.intensity *= Math.exp(-18 * dt);
 
@@ -347,7 +428,7 @@ export class GameRenderer {
     this.updateTrail(kv, k);
     this.updateDebug(world, o.debugHitboxes);
     this.updateCamera(world, kv, dt, o);
-    this.arena.update(dt, this.camera.position);
+    this.arena.update(dt, this.camera.position, this.three.getPixelRatio());
 
     this.hurt = Math.max(0, this.hurt - dt * 1.6);
     if (this.grade) {
@@ -360,8 +441,8 @@ export class GameRenderer {
       const facing = this.camera.getWorldDirection(this.sunAt).dot(SUN);
       this.sunAt.copy(SUN).multiplyScalar(100).add(this.camera.position).project(this.camera);
       (u.sun.value as THREE.Vector3).set(this.sunAt.x * 0.5 + 0.5, this.sunAt.y * 0.5 + 0.5, THREE.MathUtils.smoothstep(facing, 0.35, 0.8));
-      this.composer!.render(dt);
-    } else this.three.render(this.scene, this.camera);
+    }
+    this.draw(dt);
   }
 
   private updateTrail(kv: View, k: Fighter): void {
