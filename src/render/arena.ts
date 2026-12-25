@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Preset } from './quality';
 import { installFog, skyDome, SUN } from './scenery/air';
 import { buildGround, landHeight, type Stain } from './scenery/ground';
 import { dice, Kit, type Mat } from './scenery/kit';
@@ -14,8 +15,6 @@ import { crows, type FireSpec, flames, motes, rain, smoke } from './scenery/weat
 
 /** Stands in for the haze wherever a single colour is needed. */
 export const FOG_COLOR = 0x5a5d63;
-/** Lights that move to whichever fires are nearest. The number never changes, because changing it recompiles every material. */
-const FIRE_LIGHTS = 4;
 
 interface Lamp { light: THREE.PointLight; fire: FireSpec | null; level: number }
 
@@ -41,14 +40,14 @@ export class Arena {
   private cage = new THREE.Group();
   private motes: THREE.Points;
 
-  constructor(scene: THREE.Scene, quality: 'low' | 'high', renderer: THREE.WebGLRenderer) {
-    const high = quality === 'high', d = dice(99);
+  constructor(scene: THREE.Scene, preset: Preset, renderer: THREE.WebGLRenderer) {
+    const high = preset.lush, size = preset.textures, d = dice(99);
     installFog();
     scene.add(this.group);
     scene.background = new THREE.Color(FOG_COLOR);
     scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0135);
 
-    const forge = new TextureForge(renderer), size = high ? 1024 : 512;
+    const forge = new TextureForge(renderer);
     const cloud = (this.cloud = forge.surface('cloud', 512).map);
     const sky = skyDome(cloud, this.time);
     this.group.add(sky);
@@ -62,10 +61,10 @@ export class Arena {
 
     this.sun = new THREE.DirectionalLight(0xffc48c, 4.2);
     this.sun.position.copy(SUN).multiplyScalar(40);
-    this.sun.castShadow = high;
+    this.sun.castShadow = preset.shadows > 0;
     const sc = this.sun.shadow.camera;
     sc.left = -20; sc.right = 20; sc.top = 14; sc.bottom = -13; sc.near = 5; sc.far = 75;
-    this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.mapSize.set(preset.shadows || 1, preset.shadows || 1); this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.03;
     // A cool fill from the opposite side so figures read against the gloom. No shadows.
     const fill = new THREE.DirectionalLight(0x8ea4c4, 0.9);
     fill.position.set(20, 14, 24);
@@ -87,22 +86,27 @@ export class Arena {
     this.cage.position.copy(CAGE_AT); put(plan.cage, this.cage, true); this.group.add(this.cage);
 
     const stains: Stain[] = [[0, 0, 2.0, 0], [-7.5, 6, 2.3, 0], [8, -6.5, 1.1, 0], ...SQUARE_FIRES.map(([x, z]): Stain => [x, z, 2.3, 1]), ...this.fires.filter((f) => f.lights && f.size > 1).map((f): Stain => [f.x, f.z, 6, 1])];
-    this.group.add(buildGround(forge, size, cloud, stains, this.time, high));
+    // The ground's shader is the dearest in the scene and the sky covers half the screen. Drawing both after
+    // everything solid means only the parts that end up visible are paid for.
+    const ground = buildGround(forge, size, cloud, stains, this.time, high);
+    ground.renderOrder = 1;
+    this.group.add(ground);
     forge.dispose();
 
     this.motes = motes(this.fires, this.time, d, high);
     this.group.add(flames(this.fires, cloud, this.time), smoke(this.fires, cloud, this.time, d, high), this.motes, rain(this.time, d, high ? 1500 : 500), crows(this.time, d, high ? 14 : 7));
 
-    for (let i = 0; i < FIRE_LIGHTS; i++) {
+    // These move to whichever fires are nearest. The number never changes, because changing it recompiles every material.
+    for (let i = 0; i < preset.lights; i++) {
       const light = new THREE.PointLight(0xff7a2a, 0, 24, 1.7);
       this.lamps.push({ light, fire: null, level: 0 }); this.group.add(light);
     }
   }
 
-  update(dt: number, cam: THREE.Vector3): void {
+  update(dt: number, cam: THREE.Vector3, pixelRatio: number): void {
     const t = (this.time.value += dt);
     // The nearest fires get the lights. One that loses its light fades out before the light moves on.
-    const near = this.fires.filter((f) => f.lights).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, FIRE_LIGHTS);
+    const near = this.fires.filter((f) => f.lights).sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z)).slice(0, this.lamps.length);
     const free = near.filter((f) => !this.lamps.some((l) => l.fire === f));
     for (const l of this.lamps) {
       const keep = l.fire !== null && near.includes(l.fire);
@@ -113,6 +117,6 @@ export class Arena {
     }
     this.cage.rotation.set(Math.sin(t * 0.63) * 0.03, Math.sin(t * 0.21) * 0.6, Math.sin(t * 0.8) * 0.05);
     const m = this.motes.material as THREE.ShaderMaterial;
-    m.uniforms.px.value = window.innerHeight * Math.min(window.devicePixelRatio, 1.5);
+    m.uniforms.px.value = window.innerHeight * pixelRatio;
   }
 }

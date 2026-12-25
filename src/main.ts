@@ -10,6 +10,7 @@ import { BOSS_WAVES } from './data/waves';
 import { Forge } from './forge';
 import { Input } from './input/input';
 import { loadLibrary } from './render/assets';
+import { gpuName, presetFor, type Quality } from './render/quality';
 import { GameRenderer } from './render/renderer';
 import { loadSave, writeSave } from './save/save';
 import { noWork } from './sim/forge';
@@ -24,13 +25,16 @@ async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const canvas = document.getElementById('game') as HTMLCanvasElement;
 
-  // Quality: 'auto' picks low for software or integrated-looking renderers on first launch.
-  let quality = save.settings.quality === 'auto' ? guessQuality() : save.settings.quality;
-  if (params.get('quality') === 'low' || params.get('quality') === 'high') quality = params.get('quality') as 'low' | 'high';
+  // 'auto' goes by the graphics card's name; after that the governor adjusts to how fast frames really are.
+  let quality: Quality = save.settings.quality === 'auto' ? presetFor(gpuName()) : save.settings.quality;
+  const asked = params.get('quality');
+  if (asked === 'low' || asked === 'medium' || asked === 'high') quality = asked;
 
-  await loadModels();
-  const renderer = new GameRenderer(canvas, quality);
+  const loaded = await loadModels();
+  const renderer = new GameRenderer(canvas, quality, save.pace?.quality === quality ? save.pace.level : 0);
   await renderer.init();
+  await renderer.warmUp();
+  loaded();
   if (params.has('gallery')) { gallery(renderer, params); return; }
   const input = new Input(canvas);
   const audio = new GameAudio();
@@ -142,9 +146,13 @@ async function boot(): Promise<void> {
   (window as unknown as Record<string, unknown>).__game = hook;
 
   function frame(now: number): void {
-    const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); // the first frame can be stamped before the loop was set up
+    const raw = now - last, dt = Math.max(0, Math.min(0.1, raw / 1000)); // the first frame can be stamped before the loop was set up
     last = now;
-    frames++; fpsT += dt;
+    frames++; fpsT += raw / 1000;
+    // Panels and the pause screen are no guide to how the fight runs.
+    if (mode === 'playing' && !params.has('fixed')) {
+      if (renderer.pace(raw)) { save.pace = { quality, level: renderer.governor.level }; writeSave(save); }
+    } else renderer.governor.blink();
     if (fpsT >= 0.5) { ui.fps = frames / fpsT; frames = 0; fpsT = 0; }
 
     if (mode === 'forge') {
@@ -247,22 +255,12 @@ function gallery(renderer: GameRenderer, q: URLSearchParams): void {
 }
 
 /** The village and its occupants are a few megabytes: say so while they arrive. */
-async function loadModels(): Promise<void> {
+async function loadModels(): Promise<() => void> {
   const el = document.getElementById('ui')!;
   el.innerHTML = '<div class="screen loading"><h3>Sharpening things</h3><div class="loadbar" role="progressbar" aria-label="Loading"><i></i></div></div>';
   const bar = el.querySelector('i')!;
   await loadLibrary((f) => { bar.style.width = `${Math.round(f * 100)}%`; });
-  el.innerHTML = '';
-}
-
-function guessQuality(): 'low' | 'high' {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return 'low';
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
-    return /swiftshader|llvmpipe|software|intel\(r\) (hd|uhd) graphics [2-6]/i.test(name) ? 'low' : 'high';
-  } catch { return 'low'; }
+  return () => { el.innerHTML = ''; };
 }
 
 boot().catch((err) => {

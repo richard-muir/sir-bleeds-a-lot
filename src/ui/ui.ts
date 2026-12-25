@@ -6,6 +6,7 @@ import { TUNING } from '../data/tuning';
 import { BOSS_WAVES, WAVES } from '../data/waves';
 import type { GameRenderer } from '../render/renderer';
 import type { SaveData } from '../save/save';
+import { gpuName, isSoftware, shortGpuName } from '../render/quality';
 import { armourOn } from '../sim/damage';
 import { isFinishable, isThreat } from '../sim/targeting';
 import type { SimEvent, Zone } from '../sim/types';
@@ -30,7 +31,18 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
   if (html) e.innerHTML = html;
   return e;
 };
+/** Write to the page only when something changed: even writing the same text again makes the browser lay it out again. */
+const setText = (e: Element, t: string): void => { if (e.textContent !== t) e.textContent = t; };
+const setAttr = (e: Element, k: string, v: string): void => { if (e.getAttribute(k) !== v) e.setAttribute(k, v); };
 const dl = (rows: [string, string][]) => `<dl class="controls">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+
+/** Which graphics card is in use. The commonest reason for a slow game is that the browser is not using one. */
+function graphicsNote(): string {
+  const gpu = gpuName(), e = el('span');
+  if (isSoftware(gpu)) return 'Your browser is drawing this without a graphics card, which will be very slow. Turn on “hardware acceleration” (or “graphics acceleration”) in the browser’s settings and restart it.';
+  e.textContent = shortGpuName(gpu) || 'not reported by the browser';
+  return `Graphics: ${e.innerHTML}. The picture sharpens or softens by itself to keep the fight smooth.`;
+}
 
 export interface UIHandlers {
   start(fromWave: number, duel?: boolean): void; resume(): void; quit(): void; next(): void; retry(): void; forge(): void;
@@ -52,7 +64,7 @@ export class UI {
   private barks: Bark[] = [];
   private threats: HTMLElement[] = [];
   private scores: HTMLElement[] = [];
-  private debugEl = el('div', 'hidden');
+  private debugEl = el('div', 'hidden'); private fpsEl = el('div', 'fps hidden');
   private announceT = 0; private captionT = 0; private hintT = 30;
   debugOpen = false;
   flags = { hitboxes: false, scores: false, invincible: false, autoplay: false };
@@ -96,7 +108,7 @@ export class UI {
     this.target = q('.target'); this.tName = q('.target .name'); this.tHp = q('.target .bar i'); this.tPoise = q('.target .poise i');
     this.card = q('.card'); this.bossEl = q('.boss');
     this.combo = q('.combo'); this.hint = q('.hint'); this.announce = q('.announce'); this.caption = q('.caption'); this.cine = q('.bars-cine'); this.kitEl = q('.kit');
-    this.hud.append(this.layer, this.prompt);
+    this.hud.append(this.layer, this.prompt, this.fpsEl);
   }
 
   showHud(on: boolean): void { this.hud.classList.toggle('hidden', !on); }
@@ -142,7 +154,8 @@ export class UI {
     this.st.style.transform = `scaleX(${Math.max(0, k.stamina / k.maxStamina)})`;
     const bar = TUNING.wrath.bar;
     this.wr.forEach((b, i) => { const v = Math.max(0, Math.min(1, (k.wrath - i * bar) / bar)); (b.firstElementChild as HTMLElement).style.transform = `scaleX(${v})`; b.classList.toggle('full', v >= 0.999); });
-    this.kitEl.textContent = `${world.forge.work ? `${KITS[world.kitId].name} · sword +${forgeLevel(world.forge).level}${world.forge.keen ? ', keen' : ''}` : KITS[world.kitId].name} · ${k.kitWeight.toFixed(0)} kg · ${k.weightClass}`;
+    const work = world.forge.work ? ` · sword +${forgeLevel(world.forge).level}${world.forge.keen ? ', keen' : ''}` : '';
+    setText(this.kitEl, `${KITS[world.kitId].name}${work} · ${k.kitWeight.toFixed(0)} kg · ${k.weightClass}`);
     // Paper doll: armour condition by zone; missing limbs shown hollow.
     for (const n of this.doll.children) {
       const z = (n as SVGElement).dataset.z as Zone;
@@ -150,23 +163,23 @@ export class UI {
       const a = armourOn(k, z);
       const c = a ? a.cond : 0;
       const fill = gone ? 'none' : a ? `rgb(${Math.round(150 + c * 20)},${Math.round(70 + c * 95)},${Math.round(50 + c * 100)})` : '#7a1a1a';
-      n.setAttribute('fill', fill); n.setAttribute('stroke', gone ? '#d11a24' : '#0b0a09'); n.setAttribute('stroke-width', gone ? '1.5' : '1');
-      n.setAttribute('stroke-dasharray', gone ? '3 2' : '');
+      setAttr(n, 'fill', fill); setAttr(n, 'stroke', gone ? '#d11a24' : '#0b0a09'); setAttr(n, 'stroke-width', gone ? '1.5' : '1');
+      setAttr(n, 'stroke-dasharray', gone ? '3 2' : '');
     }
-    this.waveEl.textContent = `Wave ${world.wave.index + 1} · ${WAVES[world.wave.index].title}`;
+    setText(this.waveEl, `Wave ${world.wave.index + 1} · ${WAVES[world.wave.index].title}`);
     this.updateBoss(world);
     const left = world.remaining;
-    this.leftEl.textContent = world.wave.phase === 'fight' && !world.boss ? `${left} ${left === 1 ? 'peasant remains' : 'peasants remain'}` : '';
-    this.goldEl.textContent = String(world.gold);
+    setText(this.leftEl, world.wave.phase === 'fight' && !world.boss ? `${left} ${left === 1 ? 'peasant remains' : 'peasants remain'}` : '');
+    setText(this.goldEl, String(world.gold));
     this.combo.classList.toggle('on', k.combo >= 3);
-    if (k.combo >= 3) this.combo.firstElementChild!.textContent = String(k.combo);
+    if (k.combo >= 3) setText(this.combo.firstElementChild!, String(k.combo));
 
     const t = world.get(lock || k.softTarget);
     const showT = !!t && !t.def.boss && t.state !== 'dead' && t.state !== 'gone';
     this.target.classList.toggle('on', showT);
     if (t && showT) {
       const label = t.elite ? '' : ` · ${FIGHTERS[t.def.id].label}`;
-      this.tName.textContent = `${t.name}${label}`;
+      setText(this.tName, `${t.name}${label}`);
       this.tHp.style.transform = `scaleX(${Math.max(0, t.hp / t.maxHp)})`;
       (this.tPoise.parentElement as HTMLElement).style.visibility = t.maxPoise > 20 ? 'visible' : 'hidden';
       this.tPoise.style.transform = `scaleX(${Math.max(0, t.poise / Math.max(1, t.maxPoise))})`;
@@ -232,6 +245,9 @@ export class UI {
     }
     for (let i = s; i < this.scores.length; i++) this.scores[i].style.display = 'none';
 
+    const rate = this.save.settings.showFps;
+    this.fpsEl.classList.toggle('hidden', !rate);
+    if (rate) setText(this.fpsEl, `${this.fps.toFixed(0)} fps · ${r.three.domElement.width} × ${r.three.domElement.height}`);
     if (this.debugOpen) this.debugEl.querySelector('.stat')!.textContent = `${this.fps.toFixed(0)} fps · tick ${world.tick} · ${world.fighters.length - 1} enemies · ${world.wave.phase}`;
   }
 
@@ -246,11 +262,12 @@ export class UI {
     this.bossEl.classList.toggle('on', on);
     if (!b || !on) return;
     const def = b.def.boss!, e = this.bossEl, hp = `scaleX(${Math.max(0, b.hp / b.maxHp)})`;
-    e.querySelector('.name')!.innerHTML = `${def.title} <small>${def.epithet}</small>`;
+    const name = e.querySelector<HTMLElement>('.name')!;
+    if (name.dataset.id !== b.def.id) { name.dataset.id = b.def.id; name.innerHTML = `${def.title} <small>${def.epithet}</small>`; }
     for (const i of e.querySelectorAll<HTMLElement>('.hp i')) i.style.transform = hp;
     e.querySelector<HTMLElement>('.poise i')!.style.transform = `scaleX(${Math.max(0, b.poise / b.maxPoise)})`;
     const left = (['armL', 'armR', 'legL', 'legR'] as const).filter((l) => b.limbs[l].state === 'ok').length;
-    e.querySelector('.limbs')!.textContent = def.trick === 'stubborn' ? (left ? `Limbs remaining: ${left}` : 'Limbs remaining: none. Opinions: several.') : '';
+    setText(e.querySelector('.limbs')!, def.trick === 'stubborn' ? (left ? `Limbs remaining: ${left}` : 'Limbs remaining: none. Opinions: several.') : '');
   }
 
   // ---------------------------------------------------------------- screens
@@ -325,18 +342,20 @@ export class UI {
       <div class="row"><label for="mus">Music</label><input id="mus" type="range" min="0" max="1" step="0.05" value="${s.music}"></div>
       <div class="row"><label for="sens">Camera sensitivity</label><input id="sens" type="range" min="0.3" max="2.5" step="0.1" value="${s.sensitivity}"></div>
       <div class="row"><label for="gore">Gore</label><select id="gore">${['full', 'reduced', 'off'].map((g) => `<option ${g === s.gore ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
-      <div class="row"><label for="qual">Quality (applies on reload)</label><select id="qual">${['auto', 'high', 'low'].map((g) => `<option ${g === s.quality ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+      <div class="row"><label for="qual">Quality (applies on reload)</label><select id="qual">${['auto', 'high', 'medium', 'low'].map((g) => `<option ${g === s.quality ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
       <div class="row"><label for="al">Lock-on moves to the next attacker</label><input id="al" type="checkbox" ${s.autoLock ? 'checked' : ''}></div>
       <div class="row"><label for="hi">Show the controls hint</label><input id="hi" type="checkbox" ${s.hints ? 'checked' : ''}></div>
+      <div class="row"><label for="fps">Show the frame rate</label><input id="fps" type="checkbox" ${s.showFps ? 'checked' : ''}></div>
       <div class="btns" style="justify-content:center;margin:14px 0 0"><button class="btn primary" id="res">${inGame ? 'Resume' : 'Back'}</button>${inGame ? '<button class="btn" id="quit">Quit to title</button>' : ''}</div>
+      <p class="note">${graphicsNote()}</p>
       <p class="note">Key rebinding arrives with the rest of the settings in Milestone 4.</p></div>`);
     const g = (id: string) => this.screen.querySelector(`#${id}`) as HTMLInputElement;
     const sync = () => {
       s.volume = +g('vol').value; s.music = +g('mus').value; s.sensitivity = +g('sens').value;
-      s.gore = g('gore').value as typeof s.gore; s.quality = g('qual').value as typeof s.quality; s.autoLock = g('al').checked; s.hints = g('hi').checked;
+      s.gore = g('gore').value as typeof s.gore; s.quality = g('qual').value as typeof s.quality; s.autoLock = g('al').checked; s.hints = g('hi').checked; s.showFps = g('fps').checked;
       apply();
     };
-    for (const id of ['vol', 'mus', 'sens', 'gore', 'qual', 'al', 'hi']) g(id).addEventListener('input', sync);
+    for (const id of ['vol', 'mus', 'sens', 'gore', 'qual', 'al', 'hi', 'fps']) g(id).addEventListener('input', sync);
     this.click('#res', () => this.on.resume());
     this.click('#quit', () => this.on.quit());
   }
