@@ -14,6 +14,7 @@ import { Gore, type GoreLevel } from './gore';
 import { Governor } from './governor';
 import { PRESETS, type Preset, type Quality } from './quality';
 import { LIMB_LEN, Rig } from './rig';
+import { Smithy } from './smithy';
 
 const ZONE_Y: Record<Zone, number> = { head: 1.62, torso: 1.2, armL: 1.25, armR: 1.25, legL: 0.55, legR: 0.55 };
 const MAX_CORPSES = 30;
@@ -27,9 +28,9 @@ const MAX_GLINTS = 12;
 
 /** Final grade: desaturated earth tones where blood stays saturated, vignette, grain, hurt flash. Also the tone map, to save a pass. */
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, hurt: { value: 0 }, vig: { value: 0.55 }, low: { value: 0 }, focus: { value: 0 }, sun: { value: new THREE.Vector3() } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, hurt: { value: 0 }, vig: { value: 0.55 }, low: { value: 0 }, focus: { value: 0 }, colour: { value: 0.42 }, sun: { value: new THREE.Vector3() } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float time, hurt, vig, low, focus; uniform vec3 sun; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float time, hurt, vig, low, focus, colour; uniform vec3 sun; varying vec2 vUv;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec2 c = vUv - 0.5;
@@ -46,7 +47,7 @@ const GradeShader = {
       float red = smoothstep(0.06, 0.3, col.r - max(col.g, col.b) * 1.25);
       float fire = smoothstep(0.5, 1.0, l) * step(col.b, col.r);
       float keep = max(red, fire * 0.8);
-      col = mix(mix(vec3(l), col, 0.42), col * vec3(1.04, 0.92, 0.92), keep);
+      col = mix(mix(vec3(l), col, colour), col * vec3(1.04, 0.92, 0.92), keep);
       col = mix(col, col * vec3(1.02, 0.99, 0.93), 0.6);
       col = (col - 0.18) * 1.06 + 0.18;
       float r = length(c * vec2(1.0, 0.82));
@@ -83,6 +84,8 @@ export class GameRenderer {
   private preset: Preset;
   private frames = 0;
   private arena: Arena;
+  private view: RenderPass | null = null;
+  private smithyRoom: Smithy | null = null;
   gore: Gore;
   private views = new Map<number, View>();
   private corpses: View[] = [];
@@ -138,7 +141,7 @@ export class GameRenderer {
 
     if (preset.post) {
       const c = (this.composer = new EffectComposer(this.three));
-      c.addPass(new RenderPass(this.scene, this.camera));
+      c.addPass((this.view = new RenderPass(this.scene, this.camera)));
       c.addPass((this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.55, 1.25)));
       c.addPass((this.grade = new ShaderPass(GradeShader)));
     }
@@ -158,6 +161,7 @@ export class GameRenderer {
     if (this.bloom) this.bloom.enabled = this.governor.rung.bloom;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.smithyRoom?.resize(w / h);
   }
 
   /** Tell the renderer how long the last frame really took, so it can trade sharpness for speed. */
@@ -443,6 +447,23 @@ export class GameRenderer {
       (u.sun.value as THREE.Vector3).set(this.sunAt.x * 0.5 + 0.5, this.sunAt.y * 0.5 + 0.5, THREE.MathUtils.smoothstep(facing, 0.35, 0.8));
     }
     this.draw(dt);
+  }
+
+  /** The room behind the forge. Built the first time somebody goes in. */
+  get smithy(): Smithy {
+    if (!this.smithyRoom) { this.smithyRoom = new Smithy(this.arena, this.scene.environment, this.preset.lush); this.smithyRoom.resize(window.innerWidth / window.innerHeight); }
+    return this.smithyRoom;
+  }
+  /** Draw the smithy instead of the battlefield. */
+  forgeFrame(dt: number): void {
+    const s = this.smithy;
+    this.time += dt; this.arena.time.value += dt;
+    if (!this.composer) { this.three.render(s.scene, s.camera); return; }
+    const u = this.grade!.uniforms;
+    u.time.value = this.time; u.hurt.value = u.focus.value = u.low.value = 0; u.vig.value = 0.45; u.colour.value = 0.9; (u.sun.value as THREE.Vector3).set(0, 0, 0);
+    this.view!.scene = s.scene; this.view!.camera = s.camera;
+    this.composer.render(dt);
+    this.view!.scene = this.scene; this.view!.camera = this.camera; u.colour.value = 0.42;
   }
 
   private updateTrail(kv: View, k: Fighter): void {

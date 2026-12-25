@@ -10,7 +10,9 @@ import { gpuName, isSoftware, shortGpuName } from '../render/quality';
 import { armourOn } from '../sim/damage';
 import { isFinishable, isThreat } from '../sim/targeting';
 import type { SimEvent, Zone } from '../sim/types';
+import { forgeLevel } from '../sim/forge';
 import type { World } from '../sim/world';
+import { forgeStatus } from './forge';
 
 // DOM overlay for everything that is text or chrome: title, HUD, barks, panels, debug.
 // It reads the world and never writes to it; anything the player decides goes out through
@@ -43,7 +45,7 @@ function graphicsNote(): string {
 }
 
 export interface UIHandlers {
-  start(fromWave: number, duel?: boolean): void; resume(): void; quit(): void; next(): void; retry(): void;
+  start(fromWave: number, duel?: boolean): void; resume(): void; quit(): void; next(): void; retry(): void; forge(): void;
   settings(): void; debug(cmd: string, arg?: number | string): void;
 }
 
@@ -68,7 +70,7 @@ export class UI {
   flags = { hitboxes: false, scores: false, invincible: false, autoplay: false };
   fps = 0;
 
-  constructor(private on: UIHandlers, private save: SaveData) {
+  constructor(readonly on: UIHandlers, private save: SaveData) {
     this.hud.id = 'hud'; this.debugEl.id = 'debug';
     this.root.append(this.hud, this.screen, this.debugEl);
     this.buildHud();
@@ -152,7 +154,8 @@ export class UI {
     this.st.style.transform = `scaleX(${Math.max(0, k.stamina / k.maxStamina)})`;
     const bar = TUNING.wrath.bar;
     this.wr.forEach((b, i) => { const v = Math.max(0, Math.min(1, (k.wrath - i * bar) / bar)); (b.firstElementChild as HTMLElement).style.transform = `scaleX(${v})`; b.classList.toggle('full', v >= 0.999); });
-    setText(this.kitEl, `${KITS[world.kitId].name} · ${k.kitWeight.toFixed(0)} kg · ${k.weightClass}`);
+    const work = world.forge.work ? ` · sword +${forgeLevel(world.forge).level}${world.forge.keen ? ', keen' : ''}` : '';
+    setText(this.kitEl, `${KITS[world.kitId].name}${work} · ${k.kitWeight.toFixed(0)} kg · ${k.weightClass}`);
     // Paper doll: armour condition by zone; missing limbs shown hollow.
     for (const n of this.doll.children) {
       const z = (n as SVGElement).dataset.z as Zone;
@@ -306,8 +309,10 @@ export class UI {
       <p class="sub" style="margin:0">${BOSS_CLEAR[WAVES[sm.index].boss ?? ''] ?? CLEAR_LINES[sm.index % CLEAR_LINES.length]}</p>
       <ul class="tally">${sm.lines.map(([l, g]) => `<li><span>${l}</span><b>+${g}</b></li>`).join('')}
         <li><span>Slain ${sm.stats.kills} · Limbs taken ${sm.stats.severs} · Fled ${sm.stats.fled}</span><b></b></li></ul>
-      <div class="btns" style="justify-content:center;margin:0"><button class="btn primary" id="next">Next: ${next.title}</button></div>
-      <p class="note">Your armour stays as battered as it is. The squire patches the worst of it.</p></div>`);
+      ${world.forged ? forgeStatus(world.knight.weapon!.name, world.forge) : ''}
+      <div class="btns" style="justify-content:center;margin:0">${world.forged ? '' : '<button class="btn primary" id="forge">To the forge</button>'}<button class="btn ${world.forged ? 'primary' : ''}" id="next">Next: ${next.title}</button></div>
+      <p class="note">Your armour stays as battered as it is. The squire patches the worst of it.${world.forged ? '' : ' The sword is another matter, and the smith is free.'}</p></div>`);
+    this.click('#forge', () => this.on.forge());
     this.click('#next', () => this.on.next());
   }
   dead(world: World): void {
@@ -364,7 +369,7 @@ export class UI {
       <div>Skip to wave</div><div class="g">${WAVES.map((_, i) => `<button data-c="wave" data-a="${i}">${i + 1}</button>`).join('')}</div>
       <div>Toggles</div><div class="g">${['invincible', 'hitboxes', 'scores', 'autoplay'].map((f) => `<button data-f="${f}">${f}</button>`).join('')}</div>
       <div>Spawn</div><div class="g">${types.map((t) => `<button data-c="spawn" data-a="${t}">${t}</button><button data-c="spawn10" data-a="${t}">x10</button>`).join('')}<button data-c="elite">foreman</button>${bosses.map((b) => `<button data-c="spawn" data-a="${b}">${BOSSES[b].boss!.title}</button>`).join('')}<button data-c="crowd">crowd of 40</button></div>
-      <div>Other</div><div class="g"><button data-c="gold">+100 gold</button><button data-c="wrath">fill Wrath</button><button data-c="kit">swap mail / plate</button><button data-c="clear">clear corpses</button></div>`;
+      <div>Other</div><div class="g"><button data-c="gold">+100 gold</button><button data-c="wrath">fill Wrath</button><button data-c="kit">swap mail / plate</button><button data-c="clear">clear corpses</button><button data-c="forge">win and go to the forge</button></div>`;
     this.debugEl.addEventListener('click', (ev) => {
       const b = (ev.target as HTMLElement).closest('button'); if (!b) return;
       const f = b.dataset.f as keyof UI['flags'] | undefined;

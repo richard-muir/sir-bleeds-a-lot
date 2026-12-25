@@ -31,7 +31,10 @@ export function layOut(high: boolean): { square: Kit; village: Kit; cage: Kit; f
 export class Arena {
   group = new THREE.Group();
   sun: THREE.DirectionalLight;
-  private time: THREE.IUniform<number> = { value: 0 };
+  readonly time: THREE.IUniform<number> = { value: 0 };
+  /** Painted surfaces and drifting noise, shared with the smithy. */
+  readonly mats: Record<Mat, THREE.Material>;
+  readonly cloud: THREE.Texture;
   private fires: FireSpec[];
   private lamps: Lamp[] = [];
   private cage = new THREE.Group();
@@ -45,7 +48,7 @@ export class Arena {
     scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0135);
 
     const forge = new TextureForge(renderer);
-    const cloud = forge.surface('cloud', 512).map;
+    const cloud = (this.cloud = forge.surface('cloud', 512).map);
     const sky = skyDome(cloud, this.time);
     this.group.add(sky);
     // Image-based light from the sky itself, so steel and puddles have something to reflect.
@@ -69,7 +72,7 @@ export class Arena {
 
     const plan = layOut(high);
     this.fires = plan.fires;
-    const mats = sceneryMaterials(forge, size, cloud, this.time);
+    const mats = (this.mats = sceneryMaterials(forge, size, cloud, this.time));
     const put = (k: Kit, into: THREE.Object3D, shadows: boolean) => {
       for (const [m, g] of k.merge()) {
         const o = new THREE.Mesh(g, mats[m]);

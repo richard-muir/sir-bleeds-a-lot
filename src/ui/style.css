@@ -121,3 +121,32 @@ h2 { font-family: var(--display); font-weight: 400; font-size: clamp(40px, 6vw, 
 .loadbar { width: min(320px, 70vw); height: 6px; background: rgba(255,255,255,0.1); }
 .loadbar i { display: block; height: 100%; width: 0; background: #8c1219; transition: width 0.2s; }
 .fps { position: absolute; left: 14px; top: 12px; font-size: 13px; color: var(--parchment-dim); text-shadow: 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+
+/* ---------- the smithy ---------- */
+#game { touch-action: none; }
+.striking, .striking * { cursor: none !important; }
+.forge { position: absolute; inset: 0; }
+.forge .panel { max-width: min(640px, 92vw); max-height: 92vh; overflow-y: auto; }
+.forge .btns { justify-content: center; margin: 14px 0 0; }
+.controls.two { justify-content: center; text-align: left; margin: 14px 0 4px; font-size: 16px; }
+.controls.two b { font-weight: 400; } .hot { color: #ff9a55; } .cold { color: #8fc0ff; }
+.work { margin: 14px 0 6px; } .work p { margin: 8px 0 0; font-size: 15px; color: var(--parchment-dim); }
+.studs { display: flex; justify-content: center; gap: 12px; margin-bottom: 9px; }
+.studs i { width: 13px; height: 13px; transform: rotate(45deg); background: #0d0c0b; border: 1px solid var(--edge); }
+.studs i.on { background: linear-gradient(135deg, #ffb45c, #a8400c); border-color: #ffb45c; box-shadow: 0 0 9px rgba(255,140,50,0.6); }
+.work .bar { height: 7px; width: min(300px, 70vw); margin: 0 auto; } .work .bar i { background: linear-gradient(#ffb45c, #a8400c); transition: transform 0.5s; }
+.tracks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 6px; }
+.tracks .btn { display: flex; flex-direction: column; gap: 6px; padding: 12px; align-items: center; letter-spacing: 0; line-height: 1.2; }
+.tracks b { font-family: var(--display); font-weight: 400; font-size: 23px; } .tracks span { font-size: 16px; color: var(--gold); } .tracks small { font-size: 14px; font-style: italic; color: var(--parchment-dim); }
+.heat { position: absolute; inset: 0; text-shadow: 0 2px 4px #000; }
+.heat .song { position: absolute; top: 0; left: 0; right: 0; height: 4px; background: rgba(8,7,6,0.7); } .heat .song i { display: block; height: 100%; background: #c96a24; transform-origin: left; }
+.heat .gauge { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); width: min(360px, 60vw); text-align: center; font-size: 17px; font-style: italic; }
+.heat .gauge .bar { height: 9px; margin-top: 5px; overflow: visible; } .heat .gauge .bar i { background: linear-gradient(#ffb45c, #a8400c); transition: transform 0.15s; }
+.heat .gauge .bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--parchment); opacity: 0.75; }
+.heat .chain { position: absolute; right: clamp(16px, 5vw, 70px); top: 40%; text-align: right; opacity: 0; transition: opacity 0.3s; } .heat .chain.on { opacity: 0.9; }
+.heat .chain b { display: block; font-family: var(--display); font-weight: 400; font-size: 62px; line-height: 1; } .heat .chain span { font-size: 13px; letter-spacing: 0.24em; text-transform: uppercase; color: var(--parchment-dim); }
+.heat .count { position: absolute; left: 0; right: 0; top: 30%; text-align: center; font-family: var(--display); font-size: 96px; line-height: 1; }
+.pop { position: absolute; transform: translate(-50%, -50%); font-size: 21px; font-style: italic; animation: pop 0.6s ease-out forwards; white-space: nowrap; }
+.pop.true { color: #ffe2a8; font-size: 25px; } .pop.good { color: var(--parchment); } .pop.glancing { color: var(--parchment-dim); } .pop.bad, .pop.missed { color: #e0525a; }
+@keyframes pop { from { opacity: 1; } to { transform: translate(-50%, -190%); opacity: 0; } }
+@media (max-width: 620px) { .tracks { grid-template-columns: 1fr; } .forge .panel { padding: 18px; } }

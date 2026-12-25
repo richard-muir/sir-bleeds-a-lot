@@ -6,6 +6,7 @@ import { TUNING } from '../data/tuning';
 import { WAVES } from '../data/waves';
 import { think } from './ai';
 import { thinkBoss } from './bossai';
+import { forgedMoveset, forgedWeapon, type ForgeWork, noWork } from './forge';
 import { applyHit, pickZone, rawDamage } from './damage';
 import { Rng, angleDiff, clamp, DEG } from './rng';
 import { isFinishable, isHelpless, pickSoftTarget, scoreCandidates, type Obstacle, type TargetScore } from './targeting';
@@ -46,6 +47,9 @@ export class World {
   kitId = 'mail';
   /** A single boss fight picked from the title screen: winning ends it. */
   duel = false;
+  /** What the smith has done to the knight's weapon, and whether he has had his turn since the last fight. */
+  forge: ForgeWork = noWork();
+  forged = false;
   private barkT = 0;
   private tokenT = 0;
   private snapshot: number[] = [];
@@ -103,9 +107,21 @@ export class World {
     if (f === this.knight) this.kitId = kitId;
     f.armour = kit.armour.map((id) => ({ def: ARMOUR[id], cond: 1 }));
     f.shield = kit.shield ? { def: ARMOUR[kit.shield], cond: 1 } : null;
-    f.weapon = WEAPONS[kit.weapon];
+    this.arm(f, kit.weapon);
     this.recalcWeight(f);
     f.stamina = f.maxStamina;
+  }
+
+  /** Put a weapon in someone's hand. The knight's comes with whatever the smith has done to it. */
+  private arm(f: Fighter, weapon: string): void {
+    const own = f === this.knight;
+    f.weapon = own ? forgedWeapon(WEAPONS[weapon], this.forge) : WEAPONS[weapon];
+    f.moveset = own ? forgedMoveset(MOVESETS[f.def.moveset], this.forge) : MOVESETS[f.def.moveset];
+  }
+  /** New work on the knight's weapon, from a save or straight from the anvil. */
+  setForge(work: ForgeWork): void {
+    this.forge = work;
+    if (this.knight.weapon) this.arm(this.knight, KITS[this.kitId].weapon);
   }
 
   private recalcWeight(f: Fighter): void {
@@ -127,6 +143,7 @@ export class World {
     this.wave.total = this.wave.queue.length;
     this.stats = newStats();
     this.summary = null;
+    this.forged = false;
     this.restoreKnight();
     this.snapshot = this.knight.armour.map((a) => a.cond);
     this.events.push({ t: 'wave', phase: 'intro', index }, { t: 'announce', text: def.announce });
@@ -159,7 +176,7 @@ export class World {
     for (const l of LIMBS) { k.limbs[l].hp = k.limbs[l].max; k.limbs[l].state = 'ok'; }
     for (const a of k.armour) a.cond = Math.max(a.cond, TUNING.squirePatch);
     const kit = KITS[this.kitId];
-    k.weapon = WEAPONS[kit.weapon];
+    this.arm(k, kit.weapon);
     if (kit.shield) k.shield = { def: ARMOUR[kit.shield], cond: Math.max(k.shield?.cond ?? 0, TUNING.squirePatch) };
     k.hp = k.maxHp; k.stamina = k.maxStamina; k.poise = k.maxPoise;
     k.crippled = false; k.bleed = 0; k.blood = 0; k.invuln = false; k.partner = 0;
@@ -907,12 +924,15 @@ export class World {
     this.summary = { index: i, gold, lines, stats: { ...s } };
     const last = this.duel || i >= WAVES.length - 1;
     this.wave.phase = last ? 'victory' : 'cleared';
+    if (this.forge.keen) this.setForge({ ...this.forge, keen: 0 }); // the fresh edge is spent
     this.events.push({ t: 'wave', phase: this.wave.phase, index: i });
   }
 
   // ---------------------------------------------------------------- debug hooks
 
   debugSkipTo(index: number): void { this.startWave(clamp(index, 0, WAVES.length - 1)); }
+  /** Call the wave won, without the winning. The last wave has no fight after it, so there it does nothing. */
+  debugClear(): void { if (this.wave.index < WAVES.length - 1) { this.duel = false; this.clearWave(); this.events.length = 0; } }
   debugSpawn(type: string, count: number, elite = false): void {
     for (let i = 0; i < count; i++) {
       const fd = FIGHTERS[type];
