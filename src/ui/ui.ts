@@ -19,7 +19,7 @@ import { forgeStatus } from './forge';
 // the `on` callbacks.
 
 const CONTROLS: [string, string][] = [
-  ['WASD', 'Move'], ['Mouse', 'Look'], ['Left click', 'Light attack (x3 to chain)'], ['Right click', 'Heavy (hold to charge)'],
+  ['WASD', 'Move'], ['Mouse / arrows', 'Look'], ['Left click', 'Light attack (x3 to chain)'], ['Right click', 'Heavy (hold to charge)'],
   ['Q / Ctrl', 'Block. Tap just before a hit to parry'], ['Space', 'Dodge'], ['E', 'Shield bash'], ['R', 'Shield charge (costs Wrath)'],
   ['F', 'Finish a downed or staggered enemy'], ['Shift', 'Sprint'], ['Tab', 'Lock on'], ['Esc', 'Pause'],
 ];
