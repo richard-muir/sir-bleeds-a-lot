@@ -36,18 +36,18 @@ export class Gore {
   physics: RAPIER.World | null = null;
   R: RapierNS | null = null;
   private ragdolls: Ragdoll[] = [];
-  private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private v = new THREE.Vector3(); private s = new THREE.Vector3();
+  private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private v = new THREE.Vector3(); private s = new THREE.Vector3(); private stretch = new THREE.Vector3();
   private flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
   constructor(private scene: THREE.Scene) {
     const dm = new THREE.MeshStandardMaterial({ color: 0x6a0407, roughness: 0.25, metalness: 0 });
     this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.02, 5, 4), dm, MAX_DROPS);
-    this.drops.frustumCulled = false; this.drops.count = MAX_DROPS;
+    this.drops.frustumCulled = false; this.drops.count = 0;
     const pm = new THREE.MeshStandardMaterial({ color: 0x420305, roughness: 0.2, alphaMap: splatTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
     this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), pm, MAX_DECALS);
     this.decals.frustumCulled = false; this.decals.receiveShadow = true; this.decals.renderOrder = 2;
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    for (let i = 0; i < MAX_DROPS; i++) { this.drops.setMatrixAt(i, zero); this.dp[i * 7 + 6] = 0; }
+    for (let i = 0; i < MAX_DROPS; i++) this.dp[i * 7 + 6] = 0;
     for (let i = 0; i < MAX_DECALS; i++) this.decals.setMatrixAt(i, zero);
     scene.add(this.drops, this.decals);
   }
@@ -138,6 +138,7 @@ export class Gore {
   update(dt: number): void {
     // Drops: simple ballistics; each one that lands may leave a stain.
     const d = this.dp;
+    let shown = 0; // only drops in the air are drawn, packed to the front
     for (let i = 0; i < MAX_DROPS; i++) {
       const j = i * 7;
       if (d[j + 6] <= 0) continue;
@@ -147,16 +148,16 @@ export class Gore {
       if (d[j + 1] <= 0.02 || d[j + 6] <= 0) {
         if (d[j + 1] <= 0.02 && Math.random() < 0.3) this.decal(d[j], d[j + 2], 0.2 + Math.random() * 0.5);
         d[j + 6] = 0;
-        this.m.makeScale(0, 0, 0);
       } else {
         const sp = Math.hypot(d[j + 3], d[j + 4], d[j + 5]);
         this.v.set(d[j + 3], d[j + 4], d[j + 5]).normalize();
         this.q.setFromUnitVectors(Gore.UP, this.v);
-        this.m.compose(this.s.set(d[j], d[j + 1], d[j + 2]), this.q, new THREE.Vector3(0.65, 0.9 + sp * 0.42, 0.65));
+        this.m.compose(this.s.set(d[j], d[j + 1], d[j + 2]), this.q, this.stretch.set(0.65, 0.9 + sp * 0.42, 0.65));
+        this.drops.setMatrixAt(shown++, this.m);
       }
-      this.drops.setMatrixAt(i, this.m);
     }
-    this.drops.instanceMatrix.needsUpdate = true;
+    this.drops.count = shown;
+    if (shown) this.drops.instanceMatrix.needsUpdate = true;
 
     // Pools spread slowly under bodies.
     for (let i = 0; i < this.decalInfo.length; i++) {

@@ -73,6 +73,8 @@ src/
     arena.ts      light, sky and fog; puts the battlefield together from scenery/
     scenery/      kit (building parts), textures, ground, square, village, weather
     materials.ts  blood and mud on every surface
+    quality.ts    what each quality preset turns on, and the guess at which to use
+    governor.ts   trades resolution for frame rate while you play
     clips.ts      animation clips, sampled and blended
     rig.ts        turns a fighter's sim state into a pose, clip by clip
     ragdoll.ts    falling bodies
@@ -152,7 +154,9 @@ Calls made where the brief was silent or contradicted itself.
 - **Block has a second binding** (Ctrl and the mouse side button) because Q shares a finger with A.
 - **Gamepad lock-on fires on release of R3**, so L3 + R3 stays free for Bloodrage.
 - **Farmhands cost half an attack token**, which is how "gangs up" is implemented.
-- **Quality presets are Low and High for now**, picked automatically on first launch. Low drops shadows and post-processing.
+- **Quality presets are Low, Medium and High** (`src/render/quality.ts`). Auto picks by the graphics card's name: High for a separate card or Apple silicon, Medium for built-in graphics, Low for very old ones. Low drops shadows and post-processing.
+- **The frame rate looks after itself.** `src/render/governor.ts` times real frames during a fight. If they are slow it lowers the resolution in steps (then halves how often shadows are redrawn, then drops bloom), and it sharpens again when there is room. The HUD is ordinary page text, so it stays sharp. Where it settled is remembered for the next visit. If fewer pixels do not help, it gives the picture back. `?fixed=1` turns it off for measuring.
+- **Shaders are compiled behind the loading screen** (`warmUp` in `src/render/renderer.ts`). Anything new with its own material should be drawn there too, or the first sight of it will be a hitch. Materials that come and go (glints) are pooled, because disposing the last one throws its shader away.
 - **The plate kit exists only in the debug panel**, to show the weight trade-off (slower, less stamina, no dodge, tougher) before the armoury exists.
 - **All sound is synthesised** with Web Audio. Each effect is one small function to replace with a sample player later.
 
@@ -171,7 +175,7 @@ Calls made where the brief was silent or contradicted itself.
 - Arena, weather, fires, gore (sprays, pooling decals, severed limbs with physics, blood building up on clothes and armour), gore level setting.
 - HUD with paper doll, off-screen threat markers, target plate, combo counter; title, pause and settings screens; saving.
 - Blender characters: knight in mail or plate, five peasant bodies with mixed clothes, heads and tools, authored animation, limbs and armour that come off.
-- Debug panel and 31 unit tests.
+- Debug panel and 38 unit tests.
 
 **Rough**
 
@@ -180,7 +184,7 @@ Calls made where the brief was silent or contradicted itself.
 - Sound is still synthesised placeholder. Cloth has no motion of its own.
 - Ragdolls do not collide with other corpses (only with the ground, the square's furniture and loose limbs), so bodies can overlap in a pile.
 - The knight has no roll animation for a light kit; no light kit exists yet, so nothing uses it.
-- The frame rate on a real graphics card has not been measured. With 30 peasants on screen it draws about 230 to 350 calls and up to 1.2 million triangles, shadows included; the scenery is about 136,000 of those, plus the shadows of the square. If it is slow, choose Low quality in Settings and reload.
+- The frame rate on a real graphics card has not been measured. With 30 peasants on screen it draws about 230 to 350 calls and up to 1.2 million triangles, shadows included; the scenery is about 136,000 of those, plus the shadows of the square. If it is slow, turn on **Show the frame rate** in Settings, which also names the graphics card in use, and try Medium or Low quality.
 - The models add 13 MB to the first load.
 - Rapier is the largest piece of code (1.7 MB gzipped). It now loads after the title screen; until it arrives, severed limbs vanish instead of flying and corpses fall by animation.
 

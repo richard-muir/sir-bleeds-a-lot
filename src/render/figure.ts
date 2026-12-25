@@ -10,8 +10,32 @@ export interface Worn { part: PartMesh; tint: string; hidden?: boolean }
 interface Range { item: string; seg: string; index: Uint32Array }
 interface Group { mesh: THREE.SkinnedMesh; ranges: Range[]; material: string; tinted: boolean }
 
-const v = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color();
+const c = new THREE.Color();
 const BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 2.1);
+
+interface Flat { count: number; pos: Float32Array; nor: Float32Array; uv: Float32Array; si: Uint8Array; sw: Float32Array; index: Uint32Array; morphPos: Float32Array[]; morphNor: Float32Array[] }
+const flats = new WeakMap<THREE.BufferGeometry, Flat>();
+/** The files store packed, interleaved numbers. Unpack each garment once, so dressing a peasant is mostly block copies. */
+function flatten(g: THREE.BufferGeometry): Flat {
+  let f = flats.get(g);
+  if (f) return f;
+  type Attr = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  const count = g.attributes.position.count;
+  const read = <T extends Float32Array | Uint8Array>(a: Attr, size: number, out: T): T => { for (let i = 0; i < a.count; i++) for (let k = 0; k < size; k++) out[i * size + k] = a.getComponent(i, k); return out; };
+  const vec3 = (a: Attr) => read(a, 3, new Float32Array(count * 3));
+  const nor = vec3(g.attributes.normal), sw = read(g.attributes.skinWeight, 4, new Float32Array(count * 4));
+  for (let i = 0; i < count; i++) {
+    const n = Math.hypot(nor[i * 3], nor[i * 3 + 1], nor[i * 3 + 2]) || 1, t = sw[i * 4] + sw[i * 4 + 1] + sw[i * 4 + 2] + sw[i * 4 + 3] || 1;
+    for (let q = 0; q < 3; q++) nor[i * 3 + q] /= n;
+    for (let q = 0; q < 4; q++) sw[i * 4 + q] /= t;
+  }
+  f = {
+    count, pos: vec3(g.attributes.position), nor, uv: read(g.attributes.uv, 2, new Float32Array(count * 2)), si: read(g.attributes.skinIndex, 4, new Uint8Array(count * 4)), sw,
+    index: Uint32Array.from(g.index!.array), morphPos: (g.morphAttributes.position ?? []).map(vec3), morphNor: (g.morphAttributes.normal ?? []).map(vec3),
+  };
+  flats.set(g, f);
+  return f;
+}
 
 export class Figure {
   meshes: THREE.SkinnedMesh[] = [];
@@ -34,27 +58,24 @@ export class Figure {
     const ranges: Range[] = [];
     let o = 0;
     for (const { part, tint } of list) {
-      const g = part.geo, P = g.attributes.position, NN = g.attributes.normal, U = g.attributes.uv, I = g.attributes.skinIndex, W = g.attributes.skinWeight, k = P.count;
+      const f = flatten(part.geo), k = f.count;
       c.set(tint);
-      const on = Object.entries(part.morphs).filter(([name]) => name !== 'Shout' && weights[name]).map(([name, i]) => ({ w: weights[name], p: g.morphAttributes.position?.[i], n: g.morphAttributes.normal?.[i] }));
-      const sh = shout && 'Shout' in part.morphs ? g.morphAttributes.position![part.morphs.Shout] : null;
-      for (let i = 0; i < k; i++) {
-        v.fromBufferAttribute(P, i); n.fromBufferAttribute(NN, i);
-        for (const m of on) {
-          if (m.p) { v.x += m.p.getX(i) * m.w; v.y += m.p.getY(i) * m.w; v.z += m.p.getZ(i) * m.w; }
-          if (m.n) { n.x += m.n.getX(i) * m.w; n.y += m.n.getY(i) * m.w; n.z += m.n.getZ(i) * m.w; }
-        }
-        n.normalize();
-        const j = o + i;
-        v.toArray(pos, j * 3); n.toArray(nor, j * 3); c.toArray(col, j * 3);
-        uv[j * 2] = U.getX(i); uv[j * 2 + 1] = U.getY(i);
-        for (let q = 0; q < 4; q++) { si[j * 4 + q] = I.getComponent(i, q); sw[j * 4 + q] = W.getComponent(i, q); }
-        const t = sw[j * 4] + sw[j * 4 + 1] + sw[j * 4 + 2] + sw[j * 4 + 3] || 1;
-        for (let q = 0; q < 4; q++) sw[j * 4 + q] /= t;
-        if (sh) { shout![j * 3] = sh.getX(i); shout![j * 3 + 1] = sh.getY(i); shout![j * 3 + 2] = sh.getZ(i); }
+      pos.set(f.pos, o * 3); nor.set(f.nor, o * 3); uv.set(f.uv, o * 2); si.set(f.si, o * 4); sw.set(f.sw, o * 4);
+      let bent = false;
+      for (const [name, i] of Object.entries(part.morphs)) {
+        const w = weights[name], p = f.morphPos[i], n = f.morphNor[i];
+        if (name === 'Shout') { if (p) shout!.set(p, o * 3); continue; }
+        if (!w) continue;
+        if (p) for (let j = 0, q = o * 3; j < p.length; j++, q++) pos[q] += p[j] * w;
+        if (n) { bent = true; for (let j = 0, q = o * 3; j < n.length; j++, q++) nor[q] += n[j] * w; }
       }
-      const src = g.index!, index = new Uint32Array(src.count);
-      for (let i = 0; i < src.count; i++) index[i] = src.getX(i) + o;
+      if (bent) for (let q = o * 3, end = q + k * 3; q < end; q += 3) {
+        const l = 1 / (Math.sqrt(nor[q] * nor[q] + nor[q + 1] * nor[q + 1] + nor[q + 2] * nor[q + 2]) || 1);
+        nor[q] *= l; nor[q + 1] *= l; nor[q + 2] *= l;
+      }
+      for (let q = o * 3, end = q + k * 3; q < end; q += 3) { col[q] = c.r; col[q + 1] = c.g; col[q + 2] = c.b; }
+      const index = new Uint32Array(f.index.length);
+      for (let i = 0; i < index.length; i++) index[i] = f.index[i] + o;
       ranges.push({ item: part.item, seg: part.seg, index });
       o += k;
     }

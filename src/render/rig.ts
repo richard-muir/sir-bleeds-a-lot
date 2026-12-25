@@ -221,6 +221,11 @@ export class Rig {
     const near = allowFull && distance < (this.lod === 0 ? 7.5 : 6);
     if (near !== (this.lod === 0)) this.show(near ? 0 : 1);
   }
+  /** The player and the boss knights have only the full model. */
+  get alwaysFull(): boolean { return this.knight; }
+  get full(): boolean { return this.lod === 0; }
+  /** Has the full model been built yet? */
+  get hasFull(): boolean { return !!this.figures[0]; }
   private get figure(): Figure { return this.figures[this.lod]!; }
   private refresh(): void { for (const f of this.figures) f?.relist(); this.figures.forEach((f, i) => f?.setVisible(i === this.lod)); }
 
@@ -416,7 +421,7 @@ export class Rig {
     if (this.ragdoll) {
       if (this.settled) return;
       this.ragdoll.apply();
-      if (this.ragdoll.frozen) { this.root.updateMatrixWorld(true); this.root.updateMatrixWorld = () => {}; this.settled = true; } // nothing moves again
+      if (this.ragdoll.frozen) { this.root.updateMatrixWorld(true); this.skeleton.update(); this.root.updateMatrixWorld = () => {}; this.skeleton.update = () => {}; this.settled = true; } // nothing moves again
       return;
     }
     if (dt <= 0) return;

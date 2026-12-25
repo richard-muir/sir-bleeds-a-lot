@@ -1,12 +1,14 @@
 // Progress and settings in localStorage. Every access is guarded: private windows and
 // blocked storage must not break the game.
-export interface Settings { volume: number; music: number; gore: 'full' | 'reduced' | 'off'; sensitivity: number; quality: 'low' | 'high' | 'auto'; autoLock: boolean; hints: boolean }
-export interface SaveData { gold: number; bestWave: number; wave: number; kit: string; settings: Settings }
+import type { Quality } from '../render/quality';
+
+export interface Settings { volume: number; music: number; gore: 'full' | 'reduced' | 'off'; sensitivity: number; quality: Quality | 'auto'; autoLock: boolean; hints: boolean; showFps: boolean }
+export interface SaveData { gold: number; bestWave: number; wave: number; kit: string; settings: Settings; /** Where the frame-rate governor settled last time, and for which preset. */ pace?: { quality: Quality; level: number } }
 
 const KEY = 'bleedsalot.save.v1';
 export const DEFAULTS: SaveData = {
   gold: 0, bestWave: 0, wave: 0, kit: 'mail',
-  settings: { volume: 0.8, music: 0.5, gore: 'full', sensitivity: 1, quality: 'auto', autoLock: true, hints: true },
+  settings: { volume: 0.8, music: 0.5, gore: 'full', sensitivity: 1, quality: 'auto', autoLock: true, hints: true, showFps: false },
 };
 
 export function loadSave(): SaveData {
